@@ -105,8 +105,9 @@
     _emit('cancel', _toTouches(e.touches), _toTouches(e.changedTouches));
   }, { passive: false });
 
-  // 鼠标 → 单点触摸（桌面端可用移动，蓄力/瞬移在触屏双指下体验更完整）
+  // 鼠标 → 单点触摸（仅左键；右键留给游戏内的蓄力瞬移逻辑）
   window.addEventListener('mousedown', function (e) {
+    if (e.button !== 0) return;
     _mouseActive = true;
     var t = [{ clientX: e.clientX, clientY: e.clientY, identifier: _mouseId, force: 1 }];
     _emit('start', t, t);
@@ -117,7 +118,7 @@
     _emit('move', t, t);
   });
   window.addEventListener('mouseup', function (e) {
-    if (!_mouseActive) return;
+    if (e.button !== 0 || !_mouseActive) return;
     _mouseActive = false;
     var t = [{ clientX: e.clientX, clientY: e.clientY, identifier: _mouseId, force: 0 }];
     _emit('end', [], t);

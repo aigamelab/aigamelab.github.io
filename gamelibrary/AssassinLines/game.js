@@ -2842,6 +2842,95 @@ wx.onTouchCancel(function (res) {
   }
 });
 
+// ========== 桌面键鼠支持（Web 版适配，触屏不受影响） ==========
+// 键盘 WASD / 方向键 → 移动（左摇杆）；鼠标右键按住 → 蓄力，松开 → 朝鼠标方向瞬移（右摇杆）
+(function _initDesktopControls() {
+  var keys = {};
+  var aiming = false;
+  var KB_JOY_ID = -2; // 键盘移动的虚拟触点 id
+
+  function applyKeyboard() {
+    var dx = 0, dy = 0;
+    if (keys['KeyW'] || keys['ArrowUp']) dy -= 1;
+    if (keys['KeyS'] || keys['ArrowDown']) dy += 1;
+    if (keys['KeyA'] || keys['ArrowLeft']) dx -= 1;
+    if (keys['KeyD'] || keys['ArrowRight']) dx += 1;
+
+    if (dx !== 0 || dy !== 0) {
+      var len = Math.sqrt(dx * dx + dy * dy);
+      joy.left.id = KB_JOY_ID;
+      joy.left.active = true;
+      joy.left.dx = dx / len;
+      joy.left.dy = dy / len;
+      joy.left.dist = 1;
+    } else if (joy.left.id === KB_JOY_ID) {
+      joy.left.id = null;
+      joy.left.active = false;
+      joy.left.dx = 0; joy.left.dy = 0; joy.left.dist = 0;
+    }
+  }
+
+  function onKey(e, down) {
+    var code = e.code || e.key;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].indexOf(code) >= 0) e.preventDefault();
+    keys[code] = down;
+    applyKeyboard();
+  }
+  window.addEventListener('keydown', function (e) { onKey(e, true); });
+  window.addEventListener('keyup', function (e) { onKey(e, false); });
+  window.addEventListener('blur', function () { keys = {}; applyKeyboard(); });
+
+  function aimAt(mx, my) {
+    if (!player) return;
+    var wx = mx + camera.x; // 屏幕坐标 → 世界坐标（考虑摄像机偏移）
+    var wy = my + camera.y;
+    var dx = wx - player.x;
+    var dy = wy - player.y;
+    var len = Math.sqrt(dx * dx + dy * dy);
+    if (len < 1) { dx = 0; dy = 0; } else { dx /= len; dy /= len; }
+    joy.right.dx = dx;
+    joy.right.dy = dy;
+    joy.right.dist = 1;
+    if (player.isCharging) {
+      player.updateTargetFromJoystick(dx, dy, 1);
+    }
+  }
+
+  window.addEventListener('mousedown', function (e) {
+    if (e.button !== 2) return; // 只处理右键
+    e.preventDefault();
+    if (!_gameReady || Menu.getScene() !== 'playing') return;
+    aiming = true;
+    if (player && !player.isTeleporting && !player.isFrozen()) {
+      joy.right.id = -3;
+      joy.right.active = true;
+      player.isCharging = true;
+      player.chargeStartTime = perfNow();
+      player.chargeProgress = 0;
+      player.isCharged = false;
+    }
+    aimAt(e.clientX, e.clientY);
+  });
+  window.addEventListener('mousemove', function (e) {
+    if (aiming) aimAt(e.clientX, e.clientY);
+  });
+  window.addEventListener('mouseup', function (e) {
+    if (e.button !== 2 || !aiming) return;
+    aiming = false;
+    joy.right.id = null;
+    joy.right.active = false;
+    joy.right.dx = 0; joy.right.dy = 0; joy.right.dist = 0;
+    if (player) {
+      if (player.isCharged && player.targetX !== null && !player.isTeleporting) {
+        player.startTeleport();
+      } else {
+        player.cancelCharge();
+      }
+    }
+  });
+  window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+})();
+
 // ========== 地图背景绘制 ==========
 function drawMapBackground() {
   // Material 浅色网格
