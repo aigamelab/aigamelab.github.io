@@ -80,6 +80,7 @@ function frame(now: number) {
   // 开头几帧照常更新，保证镜头先摆到角色身后。
   const frozen = game.paused && frames > 8;
   if (!frozen) player.update(game.paused ? 0 : dt * game.timeScale, mv);
+  game.sun.copy(dayNight.sunDir);
   game.update(dt);
   if (!frozen) {
     follow.shake = game.shake;

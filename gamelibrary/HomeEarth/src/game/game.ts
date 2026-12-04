@@ -7,11 +7,26 @@ import { Drape } from './drape';
 import { load, save } from '../storage';
 import { Enemy, Kind, KINDS, buildEnemy, setGlow } from './enemy';
 import { sfx } from './sfx';
-import { Totem, TotemKind, TOTEM_DEF, TOTEM_DURATION, TOTEM_RADIUS, buildTotem, makeBeacon } from './totem';
+import {
+  Totem, TotemKind, TOTEM_DEF, TOTEM_DURATION, TOTEM_RADIUS, MERIDIAN_VULN, MERIDIAN_SPEED, MERIDIAN_ANG, MERIDIAN_REACH, MERIDIAN_SAFE,
+  buildTotem, buildMeridian, makeBeacon,
+} from './totem';
 import type { Weather } from '../weather';
 
 const R = PLANET_R;
 const BULLET_SPEED = 46;
+/** 终局：多少秒进入守夜之夜（刷出最后一只 Boss） */
+const FINALE_AT = 300;
+/**
+ * 冲刺的「擦身闪避」：冲刺本身不再白送无敌，只有从威胁身边擦过去才兑换成 i-frame。
+ * 距离是世界单位；安心冲（不贴怪）仍然位移快，但换不到无敌。
+ */
+const GRAZE_ENEMY = 2.4;
+const GRAZE_SPIT = 1.7;
+/** 擦到一下的无敌时长，最多叠到 3 下 */
+const GRAZE_IFRAME = 0.3;
+/** 擦身返还的冲刺冷却（秒）：贴脸冲是赚的，远距离冲是纯亏的 */
+const GRAZE_REFUND = 0.9;
 
 interface Bullet {
   dir: THREE.Vector3;
@@ -64,10 +79,11 @@ interface Upgrade {
   color: string;
   max: number;
   apply: (g: Game) => void;
+  /** 宝箱契约的代价说明；有这一项才会出现在宝箱三选一里 */
+  cost?: string;
 }
 
-const UPGRADES: Upgrade[] = [
-  { id: 'dmg', icon: '伤', name: '爆汁强化', desc: '子弹伤害 +30%', color: '#e8452c', max: 8, apply: (g) => (g.s.dmg *= 1.3) },
+const UPGRADES: Upgrade[] = [  { id: 'dmg', icon: '伤', name: '爆汁强化', desc: '子弹伤害 +30%', color: '#e8452c', max: 8, apply: (g) => (g.s.dmg *= 1.3) },
   { id: 'rate', icon: '速', name: '疾风连射', desc: '射击速度 +22%', color: '#f0a43a', max: 8, apply: (g) => (g.s.interval *= 0.82) },
   { id: 'multi', icon: '多', name: '多重射击', desc: '每次多发射 1 颗子弹', color: '#d9558f', max: 4, apply: (g) => (g.s.bullets += 1) },
   { id: 'pierce', icon: '穿', name: '穿透果核', desc: '子弹多穿透 1 个敌人', color: '#8a5fc9', max: 4, apply: (g) => (g.s.pierce += 1) },
@@ -85,6 +101,43 @@ const UPGRADES: Upgrade[] = [
   { id: 'crit', icon: '暴', name: '会心一击', desc: '暴击率 +12%，暴击双倍伤害', color: '#e8b82c', max: 5, apply: (g) => (g.s.crit += 0.12) },
   { id: 'regen', icon: '愈', name: '光合作用', desc: '每秒回复 0.8 点生命', color: '#7ccf5a', max: 5, apply: (g) => (g.s.regen += 0.8) },
   { id: 'vamp', icon: '吸', name: '嗜血果实', desc: '击杀敌人有 12% 几率回复 4 点生命', color: '#c0306a', max: 4, apply: (g) => (g.s.vamp += 1) },
+];
+
+/**
+ * 宝箱契约：收益很大，但每一条都带一个真实代价。
+ * 宝箱不再是「白给一次强化」，而是让你当场做一个取舍。
+ */
+const CONTRACTS: Upgrade[] = [
+  {
+    id: 'c_pact', icon: '契', name: '血之契约', color: '#c0304a', max: 3,
+    desc: '伤害 +45%', cost: '最大生命 -22%',
+    apply: (g) => { g.s.dmg *= 1.45; g.s.maxHp *= 0.78; g.hp = Math.min(g.hp, g.s.maxHp); },
+  },
+  {
+    id: 'c_glass', icon: '璃', name: '琉璃芯', color: '#4a7be0', max: 3,
+    desc: '射速 +30%', cost: '受到伤害 +12%（累积）',
+    apply: (g) => { g.s.interval *= 0.7; g.takenMul *= 1.12; },
+  },
+  {
+    id: 'c_swift', icon: '疾', name: '疾行缠足', color: '#3f9fd8', max: 3,
+    desc: '移速 +25%', cost: '射程 -15%',
+    apply: (g) => { g.s.speed *= 1.25; g.s.range *= 0.85; },
+  },
+  {
+    id: 'c_glutton', icon: '贪', name: '贪食之胃', color: '#7ccf5a', max: 3,
+    desc: '拾取范围 +80%，经验 +15%', cost: '最大生命 -15%',
+    apply: (g) => { g.s.pick *= 1.8; g.xpMul *= 1.15; g.s.maxHp *= 0.85; g.hp = Math.min(g.hp, g.s.maxHp); },
+  },
+  {
+    id: 'c_berzerk', icon: '狂', name: '狂战之心', color: '#e8452c', max: 3,
+    desc: '伤害 +35%，暴击 +10%', cost: '每 5 秒流失 2 点生命',
+    apply: (g) => { g.s.dmg *= 1.35; g.s.crit += 0.1; g.bleed += 1; },
+  },
+  {
+    id: 'c_lonely', icon: '孤', name: '孤岛誓约', color: '#8a5fc9', max: 2,
+    desc: '射程 +35%', cost: '拾取范围 -40%',
+    apply: (g) => { g.s.range *= 1.35; g.s.pick *= 0.6; },
+  },
 ];
 
 interface Spit {
@@ -152,7 +205,7 @@ function loadMeta(): MetaSave {
   return { dust: 0, lv: {} };
 }
 
-type State = 'menu' | 'play' | 'dead';
+type State = 'menu' | 'play' | 'dead' | 'won';
 
 const $ = (id: string) => document.getElementById(id)!;
 const _w = new THREE.Vector3();
@@ -164,6 +217,9 @@ const _col = new THREE.Vector3();
 const _spitT = new THREE.Vector3();
 const _rr = new THREE.Vector3();
 const _rt = new THREE.Vector3();
+const _ockA = new THREE.Vector3();
+const _ockT = new THREE.Vector3();
+const _ockP = new THREE.Vector3();
 
 export class Game {
   state: State = 'menu';
@@ -187,6 +243,10 @@ export class Game {
 
   private buffs: Record<TotemKind, number> = { heal: 0, power: 0, range: 0, thunder: 0, frost: 0, zone: 0 };
   private totems: Totem[] = [];
+  /** 当前已立誓的图腾（全场只有一个），它的经线就是玩家的风险带 */
+  private sworn: Totem | null = null;
+  /** 玩家是否踩在誓约经线上 */
+  private onMeridian = false;
   private totemCd = 12;
   private thunderCd = 0;
   private auraT = 0;
@@ -245,6 +305,13 @@ export class Game {
   private aimT = new THREE.Vector3();
   private counts: Record<string, number> = {};
   private choices: Upgrade[] = [];
+  /** 当前三选一的来源：等级升级 / 宝箱契约 */
+  private pickMode: 'level' | 'contract' = 'level';
+  /** 契约带来的承伤倍率（宝箱代价），由 CONTRACTS 直接改 */
+  takenMul = 1;
+  /** 狂战之心层数：每层每 5 秒流失 2 点生命 */
+  bleed = 0;
+  private bleedT = 0;
   private hitStop = 0;
   private combo = 0;
   private comboT = 0;
@@ -253,16 +320,22 @@ export class Game {
   private nextElite = 55;
   private dmgNums = 0;
   private dashReady = true;
+  /** 本次冲刺已经擦过的威胁：一次冲刺对同一个敌人只兑换一次 i-frame */
+  private grazed = new Set<Enemy | Spit>();
+  private grazeFlashT = 0;
   private spits: Spit[] = [];
   private spool: InstPool;
   private nextBoss = 180;
   private bossN = 0;
+  /** 终局：守夜之夜是否已开始 / 那只必须打倒的 Boss */
+  private finale = false;
+  private finaleBoss: Enemy | null = null;
   private bossKills = 0;
   private boss: Enemy | null = null;
   private dying: { e: Enemy; t: number; bs: number; v: number }[] = [];
   private chests: Chest[] = [];
   private chestCd = 26;
-  private xpMul = 1;
+  xpMul = 1;
   private meta = loadMeta();
   private weapon: WeaponId = 'pistol';
   private eventCd = 55;
@@ -277,6 +350,8 @@ export class Game {
   private poisonT = 0;
   /** 当前地形提示，显示在左上角 */
   terrainTag = '';
+  /** 太阳方向（由 main 每帧注入），用于暗面出怪与背光面变暗 */
+  sun: THREE.Vector3 = new THREE.Vector3(1, 0, 0);
   private elBoss = $('bossBar');
   private elBossFill = $('bossFill');
   private elDash = $('dashBtn');
@@ -353,7 +428,7 @@ export class Game {
       sessionStorage.removeItem('homeEarthAuto');
       this.state = 'play';
     } else {
-      this.renderMenu(false);
+      this.renderMenu();
     }
 
     window.addEventListener('keydown', (e) => {
@@ -362,15 +437,55 @@ export class Game {
       if (i >= 0 && i < this.choices.length) this.choose(i);
     });
 
-    // 冲刺：起步喷尘 + 音效 + 短暂无敌（可穿过敌人）
+    // 冲刺：起步喷尘 + 音效。注意这里**不给**无敌——
+    // 无敌要在冲刺途中从敌人/弹幕身边擦过去才兑换（见 grazeStep）
     p.onDash = () => {
-      this.invuln = Math.max(this.invuln, 0.35);
+      this.grazed.clear();
       this.shake = Math.max(this.shake, 0.25);
       this.world(p.dir, 0.5, _sp);
       this.fx.burst(_sp, 0xe8dcc0, 10, 6, 0.4, 0.45);
       this.fx.ring(_sp, 0xffffff, 12, 9, 0.22, 0.3);
       sfx.dash();
     };
+  }
+
+  /**
+   * 擦身闪避：冲刺途中贴近威胁时兑换 i-frame、返还一点冷却、给一点怒气。
+   * 这既是「利息不是白给」，也是把冲刺从位移键改回决策键——
+   * 贴脸冲是赚的，提前量冲是纯亏的。
+   */
+  private grazeStep(dt: number) {
+    if (this.grazeFlashT > 0) this.grazeFlashT -= dt;
+    if (!this.p.dashing) return;
+    const p = this.p;
+    let got = false;
+    for (const e of this.enemies) {
+      if (e.hp <= 0 || this.grazed.has(e)) continue;
+      if (dist(e.dir, p.dir) > GRAZE_ENEMY + e.radius * 0.5) continue;
+      this.grazed.add(e);
+      got = true;
+    }
+    for (const s of this.spits) {
+      if (this.grazed.has(s)) continue;
+      if (dist(s.dir, p.dir) > GRAZE_SPIT) continue;
+      this.grazed.add(s);
+      got = true;
+    }
+    if (!got) return;
+    const n = this.grazed.size;
+    this.invuln = Math.max(this.invuln, GRAZE_IFRAME * Math.min(3, n));
+    this.p.dashCd = Math.max(0, this.p.dashCd - GRAZE_REFUND);
+    this.addFury(6);
+    this.world(p.dir, 1.1, _sp);
+    this.fx.burst(_sp, 0x9fe8ff, 14, 9, 0.35, 0.5);
+    this.fx.ring(_sp, 0xbff2ff, 16, 12, 0.2, 0.3);
+    if (this.grazeFlashT <= 0) {
+      this.grazeFlashT = 0.35;
+      this.hitStop = Math.max(this.hitStop, 0.03);
+      this.shake = Math.max(this.shake, 0.22);
+      this.floatNum(_sp, 0, false, false, '擦身');
+      sfx.ready();
+    }
   }
 
   get paused(): boolean {
@@ -390,17 +505,23 @@ export class Game {
     this.p.dashCdMul = 1 - (l.dash ?? 0) * 0.06;
   }
 
-  private renderMenu(dead: boolean) {
+  private renderMenu() {
     const lv = this.meta.lv;
     const best = Number(load('homeEarthBest') ?? 0);
+    const dead = this.state === 'dead' || this.state === 'won';
     let head: string;
-    if (dead) {
+    if (this.state === 'won') {
+      head =
+        `<h2>守夜成功！</h2><div class="sub">天亮了，家园守住了 · 用时 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level}` +
+        (this.bossKills ? ` · 击败 Boss ×${this.bossKills}` : '') +
+        `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b>（守夜加成） · 最佳 ${fmt(best)}</div>`;
+    } else if (dead) {
       head =
         `<h2>倒下了…</h2><div class="sub">存活 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level} · 最高连击 ${this.maxCombo}` +
         (this.bossKills ? ` · 击败 Boss ×${this.bossKills}` : '') +
         `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b> · 最佳 ${fmt(best)}</div>`;
     } else {
-      head = `<h2>小小家园</h2><div class="sub">一颗小星球，一把果实枪。活得越久，越强。</div>`;
+      head = `<h2>小小家园</h2><div class="sub">一颗小星球，一把果实枪。活到守夜，打败最后那只 Boss。</div>`;
     }
     const cards = META.map((m) => {
       const c = lv[m.id] ?? 0;
@@ -427,10 +548,10 @@ export class Game {
       `<div class="sub" style="margin:12px 0 8px">永久强化</div><div class="cards">${cards}</div>` +
       `<button class="card again" id="go"><b>${dead ? '再来一局' : '开始冒险'}</b></button>`;
     this.elPanel.querySelectorAll<HTMLButtonElement>('.card.meta').forEach((b) =>
-      b.addEventListener('click', () => this.buyMeta(b.dataset.id!, dead))
+      b.addEventListener('click', () => this.buyMeta(b.dataset.id!))
     );
     this.elPanel.querySelectorAll<HTMLButtonElement>('.card.wpn').forEach((b) =>
-      b.addEventListener('click', () => this.pickWeapon(b.dataset.w as WeaponId, dead))
+      b.addEventListener('click', () => this.pickWeapon(b.dataset.w as WeaponId))
     );
     $('go').addEventListener('click', () => {
       if (dead) {
@@ -444,7 +565,7 @@ export class Game {
     this.elOverlay.classList.add('show');
   }
 
-  private buyMeta(id: string, dead: boolean) {
+  private buyMeta(id: string) {
     const m = META.find((x) => x.id === id)!;
     const c = this.meta.lv[id] ?? 0;
     const cost = metaCost(m, c);
@@ -453,15 +574,15 @@ export class Game {
     this.meta.lv[id] = c + 1;
     save('homeEarthMeta', JSON.stringify(this.meta));
     sfx.heal();
-    if (!dead) {
+    if (this.state === 'menu') {
       // 开局前买的加成立即生效（重置到基础值再套用，避免叠加错误）
       this.s.maxHp = 130; this.s.dmg = 18; this.s.speed = 1; this.s.pick = 1.3;
       this.applyMeta();
     }
-    this.renderMenu(dead);
+    this.renderMenu();
   }
 
-  private pickWeapon(id: WeaponId, dead: boolean) {
+  private pickWeapon(id: WeaponId) {
     const w = WEAPONS[id];
     const owned = id === 'pistol' || (this.meta.lv['w_' + id] ?? 0) > 0;
     if (!owned) {
@@ -473,7 +594,7 @@ export class Game {
     this.weapon = id;
     save('homeEarthWeapon', id);
     sfx.heal();
-    this.renderMenu(dead);
+    this.renderMenu();
   }
 
   private lastDust = 0;
@@ -513,13 +634,17 @@ export class Game {
     this.invuln = Math.max(0, this.invuln - dt);
     this.comboT -= dt;
     if (this.comboT <= 0) this.combo = 0;
-    p.speedMul = this.s.speed;
+    // 先算图腾/誓约经线，本帧的移速与提示立即生效，不滞后一帧
+    this.totemStep(dt);
+    p.speedMul = this.s.speed * (this.onMeridian ? MERIDIAN_SPEED : 1);
     // 地形影响：河流/浅水减速，高地射程 +25%
     const gh = this.planet.heightAt(p.dir);
     const wet = this.planet.lastFall > 0.3 || gh < 0.15;
     p.terrainMul = wet ? 0.62 : 1;
     this.high = gh > 4.2;
-    this.terrainTag = wet ? '涉水：移动减速' : this.high ? '高地：射程 +25%' : '';
+    this.terrainTag = this.onMeridian
+      ? '誓约经线：移速 +25% · 承伤 +30%'
+      : wet ? '涉水：移动减速' : this.high ? '高地：射程 +25%' : '';
     if (wet && p.speed > 1) {
       this.wetT -= dt;
       if (this.wetT <= 0) {
@@ -534,12 +659,11 @@ export class Game {
       this.world(p.dir, 0.6, _sp);
       this.fx.burst(_sp, 0xf2ead2, 2, 3, 0.45, 0.4);
       this.fx.burst(_sp, 0xffffff, 1, 2, 0.3, 0.2);
-      this.invuln = Math.max(this.invuln, 0.05);
     }
+    this.grazeStep(dt);
     const ready = p.dashCd <= 0;
     if (ready && !this.dashReady) sfx.ready();
     this.dashReady = ready;
-    this.totemStep(dt);
     this.buffStep(dt);
     this.chestStep(dt);
     this.spawnStep(dt);
@@ -560,16 +684,35 @@ export class Game {
     return out.copy(dir).multiplyScalar(R + Math.max(this.planet.heightAt(dir), -0.1) + lift);
   }
 
+  /**
+   * 球面曲率遮挡：两点之间沿大圆采样，任何一处地形高过弹道高度就算被挡。
+   * 用来让「躲到山的另一侧」真的能躲开弹幕——这是平面地图给不了的。
+   */
+  private blocked(from: THREE.Vector3, to: THREE.Vector3, lift: number, steps = 9): boolean {
+    _ockA.copy(to);
+    const ang = Math.acos(Math.min(1, Math.max(-1, from.dot(to))));
+    if (ang < 1e-3) return false;
+    _ockT.crossVectors(from, to).normalize();
+    if (_ockT.lengthSq() < 1e-8) return false;
+    for (let i = 1; i < steps; i++) {
+      _ockP.copy(from).applyAxisAngle(_ockT, (ang * i) / steps);
+      if (this.planet.heightAt(_ockP) > lift) return true;
+    }
+    return false;
+  }
+
   // ── 图腾：场景里的增益点位，雨雪天会刷出天气限定图腾
   private totemStep(dt: number) {
     const p = this.p;
     const bad = this.weather.kind !== 'clear' && this.weather.intensity > 0.3;
     this.totemCd -= dt * (bad ? 1.8 : 1);
-    if (this.totemCd <= 0 && this.totems.filter((x) => x.kind !== 'zone').length < 2) {
-      this.totemCd = 18;
+    // 场上最多一个未立誓的普通图腾：立誓是「选一个」，不是「多拿几个」
+    if (this.totemCd <= 0 && this.totems.filter((x) => x.kind !== 'zone' && !x.claimed).length === 0) {
+      this.totemCd = 14;
       this.spawnTotem(bad);
     }
     for (const k of Object.keys(this.buffs) as TotemKind[]) this.buffs[k] = 0;
+    this.onMeridian = false;
     for (let i = this.totems.length - 1; i >= 0; i--) {
       const t = this.totems[i];
       t.t += dt;
@@ -621,24 +764,38 @@ export class Game {
         if (t.inside) this.activateTotem(t);
         else if (t.life <= 0) { this.removeTotem(i); continue; }
       } else {
+        // 已立誓：图腾本身不限时（增益只在圈内生效），但誓约 45 秒后自然消退
         t.remain -= dt;
         t.prog.uniforms.uProg.value = Math.max(0, t.remain / TOTEM_DURATION);
-        // 站在里面：进度环和地面变亮；离开范围则增益立刻消失，但倒计时照走
-        t.prog.uniforms.uAlpha.value = t.inside ? 0.85 : 0.35;
-        (t.disc.material as THREE.MeshBasicMaterial).opacity = t.inside ? 0.3 : 0.08;
-        // 已被占领：站在里面时光柱收窄变淡，不挡视线；离开后仍可远远看到
+        t.prog.uniforms.uAlpha.value = t.inside ? 0.85 : 0.5;
+        (t.disc.material as THREE.MeshBasicMaterial).opacity = t.inside ? 0.3 : 0.1;
+        // 站在里面时光柱收窄变淡，不挡视线；离开后仍可远远看到
         const bm = t.beam.material as THREE.MeshBasicMaterial;
         bm.opacity = t.inside ? 0.1 : 0.22;
         (t.beam.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity = t.inside ? 0.25 : 0.55;
         t.badge.visible = !t.inside;
-        t.group.visible = t.remain > 5 || Math.floor(t.t * 6) % 2 === 0;
+        t.group.visible = t.remain > 6 || Math.floor(t.t * 6) % 2 === 0;
+        if (t.lathe) t.lathe.tick(t.t);
         if (t.inside) this.buffs[t.kind] = Math.max(this.buffs[t.kind], t.remain);
+        // 誓约范围：从图腾算起半个球面。超出即誓约失效
+        if (dist(t.dir, p.dir) > MERIDIAN_REACH) {
+          this.breakSworn(t, '誓约被抛在身后…');
+          this.removeTotem(i);
+          continue;
+        }
         if (t.remain <= 0) {
           this.world(t.dir, 2, _sp);
           this.fx.burst(_sp, TOTEM_DEF[t.kind].color, 24, 9, 0.35, 0.7);
           this.fx.ring(_sp, TOTEM_DEF[t.kind].color, 20, 12, 0.25, 0.5);
+          this.breakSworn(t, '誓约到点了，图腾消散');
           this.removeTotem(i);
           continue;
+        }
+        // 站到自己誓约经线上：移动加快，但挨打更疼。
+        // 图腾脚下一圈是安全的（圈里站桩有收益），经线的风险只从 8 米外开始计。
+        // 判定轴必须取渲染出的那条大圆的轴，否则「看着在线上」和「被算在线上」会错开
+        if (t.lathe && !t.inside && dist(t.dir, p.dir) > MERIDIAN_SAFE) {
+          if (Math.abs(p.dir.dot(t.lathe.axis)) < MERIDIAN_ANG) this.onMeridian = true;
         }
       }
       (t.ring.material as THREE.MeshBasicMaterial).opacity = t.inside ? 0.95 : 0.5 + Math.sin(t.t * 4) * 0.2;
@@ -678,11 +835,14 @@ export class Game {
     arrow.innerHTML = `<i>${def.icon}</i><b></b>`;
     this.elFloat.appendChild(arrow);
     const zone = force === 'zone';
-    this.totems.push({ kind, dir, tan, ...b, life: zone ? 60 : 40, t: 0, active: zone, remain: zone ? ZONE_NEED : TOTEM_DURATION, inside: false, arrow, sparkT: 0 });
+    this.totems.push({
+      kind, dir, tan, ...b, life: zone ? 60 : 40, t: 0, active: zone, remain: zone ? ZONE_NEED : 0,
+      inside: false, arrow, sparkT: 0, claimed: false, lathe: null,
+    });
     // 刷出时：全屏提示 + 音效 + 地面扩散冲击环，不会错过
     if (!zone) {
       sfx.spawn();
-      this.toast(`${def.name}出现了！ 站进圈内生效 · 看${def.icon}字光柱`, def.css);
+      this.toast(this.sworn ? `${def.name}出现了！ 立誓会顶掉旧誓约 · 站进圈内` : `${def.name}出现了！ 站进圈内立誓 · 看${def.icon}字光柱`, def.css);
     }
     this.world(dir, 1, _sp);
     this.fx.ring(_sp, def.color, 26, 14, 0.28, 0.6);
@@ -691,25 +851,52 @@ export class Game {
 
   private removeTotem(i: number) {
     const t = this.totems[i];
+    if (this.sworn === t) this.sworn = null;
+    if (t.lathe) this.scene.remove(t.lathe.group);
     this.scene.remove(t.group);
     t.arrow.remove();
     t.prog.dispose();
     this.totems.splice(i, 1);
   }
 
-  /** 玩家第一次踏入：开始 30 秒倒计时（增益只在范围内生效） */
+  /** 解除旧誓约：收回经线，把图腾变回「待占领」的雕像 */
+  private breakSworn(t: Totem, msg: string) {
+    if (this.sworn !== t) return;
+    this.sworn = null;
+    t.claimed = false;
+    t.active = false;
+    if (t.lathe) {
+      this.scene.remove(t.lathe.group);
+      t.lathe = null;
+    }
+    this.toast(msg, '#7a7f9a');
+  }
+
+  /**
+   * 立誓：全场只能有一个誓约。占领后图腾不限时生效，但会拉出一条穿过自己的经线，
+   * 站在线上移速 +25% / 承伤 +30%。新誓约会顶掉旧的——这就是代价。
+   */
   private activateTotem(t: Totem) {
     const def = TOTEM_DEF[t.kind];
+    if (this.sworn && this.sworn !== t) this.breakSworn(this.sworn, '旧誓约已断');
     t.active = true;
-    t.remain = TOTEM_DURATION;
+    t.claimed = true;
+    t.remain = 1;
+    this.sworn = t;
     t.group.visible = true;
     t.arrow.remove();
+
+    // 经线：穿过图腾与玩家的那条大圆色带，所以立誓当下玩家正站在线上
+    const lathe = buildMeridian(this.planet, t.dir, R, def.color, 2.6, this.p.dir);
+    this.scene.add(lathe.group);
+    t.lathe = lathe;
+
     this.world(t.dir, 2.5, _sp);
     this.fx.burst(_sp, def.color, 28, 12, 0.4, 0.8);
     this.fx.ring(_sp, def.color, 26, 15, 0.3, 0.6);
     this.shake = Math.max(this.shake, 0.3);
     sfx.totem();
-    this.toast(`${def.name}  ${def.desc}（${TOTEM_DURATION} 秒）`, def.css);
+    this.toast(`已立誓：${def.name} · ${def.desc}｜经线加速、但承伤 +30%`, def.css);
   }
 
   private toast(msg: string, color: string) {
@@ -726,6 +913,18 @@ export class Game {
     const p = this.p;
 
     if (b.heal > 0) this.hp = Math.min(this.s.maxHp, this.hp + 7 * dt);
+
+    // 狂战之心：每 5 秒扣一层 2 点生命。低于 15% 血时停手，不至于被契约直接磨死
+    if (this.bleed > 0) {
+      this.bleedT -= dt;
+      if (this.bleedT <= 0) {
+        this.bleedT = 5;
+        if (this.hp > this.s.maxHp * 0.15) {
+          this.hp -= 2 * this.bleed;
+          this.fx.burst(this.world(p.dir, 2.2, _sp), 0xc0304a, 4, 5, 0.24, 0.4);
+        }
+      }
+    }
 
     if (b.thunder > 0) {
       this.thunderCd -= dt;
@@ -911,12 +1110,38 @@ export class Game {
       this.spawn(true);
       sfx.boss();
     }
-    if (t >= this.nextBoss) {
+    // 普通 Boss 在终局之后不再刷新：否则新 Boss 会把 this.boss 顶掉，终局 Boss 的引用就丢了
+    if (!this.finale && t >= this.nextBoss) {
       this.nextBoss += 180;
       this.spawn(false, true);
       this.bossN++;
       sfx.boss();
       this.toast('Boss 来袭！ 小心它的冲锋', '#a02a6a');
+    }
+    // 终局：守夜之夜。300 秒后刷出最后一只 Boss，打倒它就赢下这一局
+    if (!this.finale && t >= FINALE_AT) {
+      this.finale = true;
+      // 上一只 Boss 清场：同时在场会同时冲锋，也分不清该打谁。
+      // 直接移除而不是让它 hp=0 走击杀结算，否则会白送一次 Boss 宝箱和结算星尘
+      if (this.boss) {
+        const i = this.enemies.indexOf(this.boss);
+        if (i >= 0) this.enemies.splice(i, 1);
+        this.scene.remove(this.boss.group);
+        this.boss.mats.forEach((m) => m.dispose());
+      }
+      this.boss = null;
+      this.finaleBoss = this.spawn(false, true);
+      if (!this.finaleBoss) {
+        // 极端情况（找不到落点）不能让胜利条件从此无法触发：下一帧再试
+        this.finale = false;
+        return;
+      }
+      this.bossN++;
+      sfx.boss();
+      this.elFlash.classList.remove('on');
+      void this.elFlash.offsetWidth;
+      this.elFlash.classList.add('on');
+      this.toast('守夜之夜：最后一只 Boss 来了，打倒它就赢下这一局', '#a02a6a');
     }
   }
 
@@ -933,13 +1158,13 @@ export class Game {
       for (let k = 0; k < 10; k++) {
         if (k !== gap) this.spawn(false, false, 'bug', (k / 10) * 6.283, 0.5);
       }
-      this.toast('包围！ 找缺口突围（或冲刺穿过去）', '#c0306a');
+      this.toast('包围！ 找缺口突围（贴脸冲刺能擦出无敌）', '#c0306a');
     } else {
       this.spawnTotem(false, 'zone');
     }
   }
 
-  private spawn(elite: boolean, boss = false, force?: Kind, ang?: number, rad?: number) {
+  private spawn(elite: boolean, boss = false, force?: Kind, ang?: number, rad?: number): Enemy | null {
     const t = this.time;
     const r = Math.random();
     let kind: Kind = 'bug';
@@ -961,30 +1186,47 @@ export class Game {
       radius: def.radius * (elite ? 1.5 : 1), dmg: def.dmg * (1 + t / 520) * (elite ? 1.4 : 1), xp: def.xp * (elite ? 8 : 1),
       ...b, flash: 0, knock: 0, phase: Math.random() * 6, orbCd: 0, elite, squash: 0,
       cd: boss ? 3 : 1.5 + Math.random() * 2, state: 0, st: 0, gh: 1, wet: false,
+      baseColor: def.color, lit: 1, turn: def.turn,
     };
     if (elite) {
       b.group.scale.multiplyScalar(1.5);
       e.mat.color.lerp(new THREE.Color(0xffd54a), 0.45);
+      e.baseColor = e.mat.color.getHex();
       setGlow(e, 'elite');
     }
-    if (!this.place(e, ang, rad)) {
+    // 常规刷怪与精英只从暗面爬上来；Boss 与脚本事件（怪潮/包围）不受限制
+    const darkOnly = !boss && !elite && ang === undefined;
+    if (!this.place(e, ang, rad, darkOnly)) {
       e.mats.forEach((m) => m.dispose());
-      return;
+      return null;
     }
+    // 出生朝向：正对玩家，玩家第一眼就能判断该绕哪一侧
+    tangentToward(e.dir, this.p.dir, e.tan);
     this.syncEnemy(e, 0);
     this.scene.add(e.group);
     this.enemies.push(e);
     if (boss) this.boss = e;
+    return e;
   }
 
-  /** 把敌人放到玩家前方地平线附近的陆地上 */
-  private place(e: Enemy, ang?: number, rad?: number): boolean {
-    for (let i = 0; i < 6; i++) {
-      if (ang === undefined) randomTangent(this.p.dir, e.tan);
-      else e.tan.copy(this.p.heading).applyQuaternion(_q.setFromAxisAngle(this.p.dir, ang));
-      e.dir.copy(this.p.dir);
-      rotateAlong(e.dir, e.tan, rad ?? 0.62 + Math.random() * 0.18);
-      if (this.planet.heightAt(e.dir) > -0.3) return true;
+  /**
+   * 把敌人放到玩家前方地平线附近的陆地上。
+   * darkOnly：只允许出现在背光面（暗面），让「背光面出怪」成为真实威胁；
+   * 找不到合适暗面再退化为任意方向，避免敌人生成被卡死。
+   */
+  private place(e: Enemy, ang?: number, rad?: number, darkOnly = false): boolean {
+    const tries = darkOnly ? 16 : 6;
+    for (let pass = 0; pass < (darkOnly ? 2 : 1); pass++) {
+      for (let i = 0; i < tries; i++) {
+        if (ang === undefined) randomTangent(this.p.dir, e.tan);
+        else e.tan.copy(this.p.heading).applyQuaternion(_q.setFromAxisAngle(this.p.dir, ang));
+        e.dir.copy(this.p.dir);
+        rotateAlong(e.dir, e.tan, rad ?? 0.62 + Math.random() * 0.18);
+        if (this.planet.heightAt(e.dir) <= -0.3) continue;
+        if (pass === 0 && e.dir.dot(this.sun) > 0.35) continue;
+        return true;
+      }
+      // 指定的角度/半径找不到合法的暗面落点时，退化为自由方向再试
       ang = undefined;
       rad = undefined;
     }
@@ -995,8 +1237,13 @@ export class Game {
   private ai(e: Enemy, dt: number): number {
     const p = this.p;
     const lock = e.state === 2 || (e.kind === 'boar' && e.state >= 1 && !(e.state === 1 && e.st > 0.35));
-    if (!lock) tangentToward(e.dir, p.dir, e.tan);
-    if (e.dir.dot(p.dir) < Math.cos(1.25)) this.place(e);
+    // 面朝：只转向玩家，绝不瞬移。跑到球背面的敌人得自己沿大圆爬回来
+    if (!lock && tangentToward(e.dir, p.dir, _t)) {
+      e.tan.lerp(_t, Math.min(1, dt * e.turn));
+      e.tan.addScaledVector(e.dir, -e.tan.dot(e.dir));
+      if (e.tan.lengthSq() < 1e-6) randomTangent(e.dir, e.tan);
+      e.tan.normalize();
+    }
     e.cd -= dt;
     const d = dist(e.dir, p.dir);
 
@@ -1161,6 +1408,13 @@ export class Game {
         this.spits.pop();
         continue;
       }
+      // 撞山即消失：站在山脊背后，敌人的弹幕会打在坡上
+      if (this.blocked(s.dir, p.dir, 1.6, 7)) {
+        this.fx.burst(this.world(s.dir, 1.4), 0xc77dff, 4, 4, 0.24, 0.3);
+        this.spits[i] = this.spits[this.spits.length - 1];
+        this.spits.pop();
+        continue;
+      }
       this.spool.push(this.world(s.dir, 1.6), 0.62 + Math.sin(this.time * 18 + i) * 0.08, 0xc77dff);
     }
     this.spool.end();
@@ -1202,6 +1456,10 @@ export class Game {
     e.wet = this.planet.lastFall > 0.3 || gh < 0.15;
     e.group.position.copy(e.dir).multiplyScalar(R + Math.max(gh, -0.15));
     orient(e.group, e.dir, e.tan);
+    // 背光面变暗：暗面爬来的怪在明暗交界线上会从黑影里显出轮廓
+    const ndl = e.dir.dot(this.sun);
+    e.lit += (Math.min(1, Math.max(0, ndl * 1.6 + 0.45)) - e.lit) * Math.min(1, dt * 3);
+    e.mat.color.setHex(e.baseColor).multiplyScalar(0.42 + 0.58 * e.lit);
 
     e.phase += dt * (e.kind === 'moth' ? 14 : 9);
     e.squash = Math.max(0, e.squash - dt * 7);
@@ -1235,7 +1493,11 @@ export class Game {
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
       const d = dist(e.dir, p.dir);
-      if (d < best) { best = d; target = e; }
+      if (d >= best) continue;
+      // 被山脊挡住的目标不锁定：绕过去才能打到（球面曲率 = 免费掩体）
+      // 阈值比子弹飞行高度（+1.9）略低，避免「能锁定却打不中」
+      if (this.blocked(p.dir, e.dir, Math.max(p.height, 0) + 1.6, 8)) continue;
+      best = d; target = e;
     }
     if (!target || !tangentToward(p.dir, target.dir, this.aimT)) {
       p.aim = null;
@@ -1301,12 +1563,25 @@ export class Game {
 
       rotateAlong(b.dir, b.tan, ((b.kind === 1 ? BOMB_SPEED : BULLET_SPEED) * dt) / R);
       b.life -= dt;
+      // 子弹撞山即停：曲率与山脊都是掩体，弹道不能穿地形（子弹飞行高度约 1.9）
+      const hitGround = b.life > 0 && this.planet.heightAt(b.dir) > Math.max(this.planet.heightAt(this.p.dir), 0) + 1.2;
+      if (hitGround && b.kind === 1 && b.life > 0.12) {
+        this.blast(b);
+        b.dead = true;
+      }
+      if (hitGround && b.kind === 0) b.dead = true;
       if (b.kind === 1) {
         if (b.life <= 0) { this.blast(b); b.dead = true; }
       } else if (b.life > 0) {
         for (const e of this.enemies) {
           if (e.hp <= 0 || b.hit.has(e) || dist(b.dir, e.dir) > e.radius + 1.25) continue;
-          this.damage(e, b.dmg, b.crit);
+          // 背刺判定：子弹方向与敌人面朝（e.tan）的点积。正面命中减伤，背后命中翻倍
+          let back = false;
+          if (b.kind === 0) {
+            const facing = _t.copy(b.tan).addScaledVector(e.dir, -b.tan.dot(e.dir));
+            if (facing.lengthSq() > 1e-6 && facing.normalize().dot(e.tan) < -0.2) back = true;
+          }
+          this.damage(e, b.dmg, b.crit, back ? 2 : 0.6, back);
           b.hit.add(e);
           this.explode(b);
           if (b.pierce-- <= 0) { b.dead = true; break; }
@@ -1366,8 +1641,13 @@ export class Game {
     }
   }
 
-  private damage(e: Enemy, base: number, crit: boolean) {
-    let dmg = crit ? base * 2 : base;
+  /**
+   * mult：调用方已算好的朝向倍率（背刺 2 / 正面 0.6 / 其它 1）。
+   * 只有直射子弹传它——雷电、陨石、环绕瓜这类范围伤害不该受朝向影响。
+   * back 只负责表现（金色飘字「背刺」+ 更重的顿帧）。
+   */
+  private damage(e: Enemy, base: number, crit: boolean, mult = 1, back = false) {
+    let dmg = base * mult * (crit ? 1.6 : 1);
     if (e.kind === 'boar' && e.state === 3) dmg *= 1.5;
     e.hp -= dmg;
     e.flash = 1;
@@ -1376,26 +1656,26 @@ export class Game {
     this.combo++;
     this.comboT = 2.2;
     this.maxCombo = Math.max(this.maxCombo, this.combo);
-    this.addFury(0.12);
+    this.addFury(0.12, dist(e.dir, this.p.dir));
     this.world(e.dir, 1.4 * (e.group.scale.y), _sp);
-    this.fx.burst(_sp, crit ? 0xffd54a : 0xffffff, crit ? 12 : 6, crit ? 11 : 8, crit ? 0.34 : 0.28, 0.4);
+    this.fx.burst(_sp, back ? 0xffe9a0 : crit ? 0xffd54a : 0xffffff, back ? 14 : crit ? 12 : 6, back ? 12 : crit ? 11 : 8, back ? 0.34 : crit ? 0.3 : 0.28, 0.4);
     this.fx.burst(_sp, 0xffffff, 1, 0, crit ? 2.2 : 1.3, 0.09);
-    this.floatNum(_sp, dmg, crit);
+    this.floatNum(_sp, dmg, crit, back);
     sfx.hit(this.combo, crit);
-    // 每一下命中都有一点冻结和镜头抖动；暴击更重
-    this.shake = Math.max(this.shake, crit ? 0.3 : 0.07);
-    this.hitStop = Math.max(this.hitStop, crit ? 0.06 : 0.016);
-    this.kick = Math.max(this.kick, crit ? 0.55 : 0.14);
+    // 每一下命中都有一点冻结和镜头抖动；背刺/暴击更重
+    this.shake = Math.max(this.shake, back ? 0.36 : crit ? 0.3 : 0.07);
+    this.hitStop = Math.max(this.hitStop, back ? 0.075 : crit ? 0.06 : 0.016);
+    this.kick = Math.max(this.kick, back ? 0.7 : crit ? 0.55 : 0.14);
   }
 
-  /** 屏幕上的飘字伤害 */
-  private floatNum(pos: THREE.Vector3, v: number, crit: boolean) {
+  /** 屏幕上的飘字伤害；label 传值时改成一枚标签（如「擦身」），不显示数字 */
+  private floatNum(pos: THREE.Vector3, v: number, crit: boolean, back = false, label?: string) {
     if (this.dmgNums > 26) return;
     _w2.copy(pos).project(this.camera);
     if (_w2.z > 1 || Math.abs(_w2.x) > 1.1 || Math.abs(_w2.y) > 1.1) return;
     const el = document.createElement('div');
-    el.className = 'dmg' + (crit ? ' crit' : '');
-    el.textContent = String(Math.max(1, Math.round(v)));
+    el.className = 'dmg' + (label ? ' graze' : back ? ' back' : crit ? ' crit' : '');
+    el.textContent = label ?? (back ? '背刺 ' : '') + Math.max(1, Math.round(v));
     el.style.left = ((_w2.x * 0.5 + 0.5) * window.innerWidth + (Math.random() - 0.5) * 24) + 'px';
     el.style.top = ((-_w2.y * 0.5 + 0.5) * window.innerHeight - 10) + 'px';
     this.elFloat.appendChild(el);
@@ -1430,12 +1710,25 @@ export class Game {
   }
 
   // ───────────────────────── 大招：星陨风暴 ─────────────────────────
-  /** 怒气充能：连击越高充得越快（≥10 ×1.5，≥25 ×2，≥50 ×2.5） */
-  private addFury(v: number) {
+  /**
+   * 怒气的距离系数：16 米约为基准（×1），贴脸最多 ×2，远处最低 ×0.5。
+   * 16 米大致就是屏幕上的「前排」——站在这一侧才算真的在打。
+   */
+  private furyNear(near?: number): number {
+    if (near === undefined) return 1;
+    return Math.min(2, Math.max(0.5, 2.3 - near / 12));
+  }
+
+  /**
+   * 怒气充能：连击越高充得越快（≥10 ×1.5，≥25 ×2，≥50 ×2.5）。
+   * near：这次收益发生在多近（世界距离）。越近充得越多——
+   * 远远站着自动索敌不该和大招流同速，贴脸输出才配攒星陨。
+   */
+  private addFury(v: number, near?: number) {
     if (this.ultT > 0 || this.fury >= 100) return;
     const m = this.combo >= 50 ? 2.5 : this.combo >= 25 ? 2 : this.combo >= 10 ? 1.5 : 1;
     const before = this.fury;
-    this.fury = Math.min(100, this.fury + v * m * 0.7);
+    this.fury = Math.min(100, this.fury + v * m * 0.7 * this.furyNear(near));
     if (before < 100 && this.fury >= 100) {
       sfx.ultReady();
       this.toast('大招就绪！ 按 X 释放星陨风暴', '#c8861a');
@@ -1623,7 +1916,7 @@ export class Game {
       const big = e.elite || e.kind === 'boss';
       const isBoss = e.kind === 'boss';
       this.kills++;
-      this.addFury(isBoss ? 45 : e.elite ? 12 : e.kind === 'beetle' || e.kind === 'boar' ? 3.2 : 2);
+      this.addFury(isBoss ? 45 : e.elite ? 12 : e.kind === 'beetle' || e.kind === 'boar' ? 3.2 : 2, dist(e.dir, this.p.dir));
       this.world(e.dir, 1.2, _sp);
       const col = KINDS[e.kind].color;
       // 击杀：彩色碎块四散 + 白色闪光团 + 冲击环，比命中重得多
@@ -1642,10 +1935,17 @@ export class Game {
       if (big || Math.random() < 0.06) this.dropGem(e.dir, 0, true);
       if (isBoss) {
         this.bossKills++;
-        this.boss = null;
+        const wasFinale = this.finaleBoss === e;
+        // 只清掉「自己这一只」的引用：终局开打前被清场换掉的旧 Boss 可能还在重排队列里
+        if (this.boss === e) this.boss = null;
+        if (wasFinale) this.finaleBoss = null;
         this.spits.length = 0;
         this.spawnChest(e.dir);
-        this.toast('Boss 被击败了！ 宝箱掉落', '#d8a91a');
+        if (wasFinale) {
+          this.win();
+        } else {
+          this.toast('Boss 被击败了！ 宝箱掉落', '#d8a91a');
+        }
         sfx.levelup();
       }
       if (this.s.vamp > 0 && Math.random() < 0.12) {
@@ -1826,19 +2126,10 @@ export class Game {
     this.fx.ring(_sp, 0xffe9a0, 24, 14, 0.3, 0.6);
     this.shake = Math.max(this.shake, 0.4);
     sfx.totem();
-    const r = Math.random();
-    if (r < 0.4) {
-      this.toast('宝箱：免费强化！', '#d8a91a');
-      this.queue.push('宝箱奖励');
-      this.showNext();
-    } else if (r < 0.7) {
-      this.toast('宝箱：经验大礼包', '#2f9d86');
-      for (let k = 0; k < 6; k++) this.dropGem(c.dir, this.need * 0.18, false);
-    } else {
-      this.toast('宝箱：生命回复 50%', '#d8456a');
-      this.hp = Math.min(this.s.maxHp, this.hp + this.s.maxHp * 0.5);
-      sfx.heal();
-    }
+    this.toast('宝箱：三份契约，选一份承担', '#d8a91a');
+    this.queue.push('宝箱契约');
+    this.pickMode = 'contract';
+    this.showNext();
   }
 
   private dropGem(dir: THREE.Vector3, val: number, heart: boolean) {
@@ -1926,6 +2217,9 @@ export class Game {
   }
 
   private hurt(d: number) {
+    // 站在自己誓约的经线上：承受的伤害 +30%；契约代价再乘一层
+    if (this.onMeridian) d *= MERIDIAN_VULN;
+    d *= this.takenMul;
     this.hp -= d;
     this.invuln = 0.9;
     this.shake = Math.max(this.shake, 0.9);
@@ -1964,18 +2258,20 @@ export class Game {
   private showNext() {
     if (this.picking || this.state !== 'play') return;
     while (this.queue.length) {
-      const pool = UPGRADES.filter((u) => (this.counts[u.id] ?? 0) < u.max);
+      const contract = this.pickMode === 'contract';
+      const pool = (contract ? CONTRACTS : UPGRADES).filter((u) => (this.counts[u.id] ?? 0) < u.max);
       if (!pool.length) {
-        // 所有强化都满级了：折算成回血
+        // 该池子满了：契约折算回血，升级直接跳过
         this.queue.shift();
-        this.hp = Math.min(this.s.maxHp, this.hp + this.s.maxHp * 0.2);
+        if (contract) this.hp = Math.min(this.s.maxHp, this.hp + this.s.maxHp * 0.2);
+        this.pickMode = 'level';
         continue;
       }
       for (let i = pool.length - 1; i > 0; i--) {
         const j = Math.floor(Math.random() * (i + 1));
         [pool[i], pool[j]] = [pool[j], pool[i]];
       }
-      this.choices = pool.slice(0, 3);
+      this.choices = pool.slice(0, Math.min(3, pool.length));
       this.picking = true;
       this.pickReady = false;
       this.renderPicker();
@@ -1987,16 +2283,18 @@ export class Game {
   private faceHtml(u: Upgrade, real: boolean): string {
     const c = this.counts[u.id] ?? 0;
     const tag = !real ? '· · ·' : c === 0 ? '新获得' : `Lv ${c} → ${c + 1}`;
-    return `<i style="background:${u.color}">${u.icon}</i><b>${u.name}</b><small>${real ? u.desc : '　'}</small><em>${tag}</em>`;
+    const cost = real && u.cost ? `<strong class="pk-cost">代价：${u.cost}</strong>` : '';
+    return `<i style="background:${u.color}">${u.icon}</i><b>${u.name}</b><small>${real ? u.desc : '　'}</small>${cost}<em>${tag}</em>`;
   }
 
   /** 三张卡先快速翻动（像老虎机滚动），再依次定格成真正的三个选项 */
   private renderPicker() {
     window.clearInterval(this.shuffleT);
     const extra = this.queue.length - 1;
+    const contract = this.pickMode === 'contract';
     this.elPicker.innerHTML =
-      `<div class="pk-head"><b>${this.queue[0]}</b>${extra > 0 ? `<em>还有 ${extra} 次待选</em>` : ''}<span>点击卡片或按 1 / 2 / 3 · 游戏不暂停</span></div><div class="pk-cards">` +
-      this.choices.map((_, i) => `<button class="pk shuf fa" data-i="${i}"><span class="pk-key">${i + 1}</span><div class="pk-face"></div></button>`).join('') +
+      `<div class="pk-head"><b>${this.queue[0]}</b>${extra > 0 ? `<em>还有 ${extra} 次待选</em>` : ''}<span>${contract ? '每份契约都有代价，只能选一份' : '点击卡片或按 1 / 2 / 3 · 游戏不暂停'}</span></div><div class="pk-cards">` +
+      this.choices.map((_, i) => `<button class="pk shuf fa${contract ? ' pact' : ''}" data-i="${i}"><span class="pk-key">${i + 1}</span><div class="pk-face"></div></button>`).join('') +
       '</div>';
     const btns = Array.from(this.elPicker.querySelectorAll<HTMLButtonElement>('.pk'));
     btns.forEach((b) => b.addEventListener('click', () => this.choose(Number(b.dataset.i))));
@@ -2016,12 +2314,13 @@ export class Game {
         if (now >= lockAt[i]) {
           locked[i] = true;
           face.innerHTML = this.faceHtml(this.choices[i], true);
-          b.className = 'pk lock';
+          b.className = 'pk lock' + (contract ? ' pact' : '');
           sfx.lock();
         } else {
           all = false;
-          face.innerHTML = this.faceHtml(UPGRADES[Math.floor(Math.random() * UPGRADES.length)], false);
-          b.className = 'pk shuf ' + (flip ? 'fa' : 'fb');
+          const roll = contract ? CONTRACTS : UPGRADES;
+          face.innerHTML = this.faceHtml(roll[Math.floor(Math.random() * roll.length)], false);
+          b.className = 'pk shuf ' + (flip ? 'fa' : 'fb') + (contract ? ' pact' : '');
         }
       });
       if (now < lockAt[2] - 200) sfx.tick();
@@ -2042,6 +2341,10 @@ export class Game {
     u.apply(this);
     this.counts[u.id] = (this.counts[u.id] ?? 0) + 1;
     this.queue.shift();
+    if (this.pickMode === 'contract') {
+      this.toast(`契约生效：${u.name}｜${u.cost ? '代价 ' + u.cost : ''}`, u.color);
+      this.pickMode = 'level';
+    }
     this.world(this.p.dir, 2.4, _sp);
     this.fx.burst(_sp, 0xffffff, 14, 8, 0.3, 0.5);
     sfx.heal();
@@ -2058,21 +2361,45 @@ export class Game {
 
   private die() {
     this.state = 'dead';
+    this.finishRun(false);
+  }
+
+  /** 守夜成功：打赢终局 Boss，这一局由「能活多久」变成「有没有守住」 */
+  private win() {
+    // 同归于尽时判死：已经倒下了就不算守住
+    if (this.state !== 'play' || this.hp <= 0) {
+      if (this.state === 'play' && this.hp <= 0) this.die();
+      return;
+    }
+    this.state = 'won';
+    this.finishRun(true);
+  }
+
+  private finishRun(won: boolean) {
     window.clearInterval(this.shuffleT);
     window.clearTimeout(this.nextT);
     this.pickReady = false;
     this.elPicker.classList.remove('show');
     this.p.aim = null;
-    sfx.die();
+    if (won) {
+      sfx.levelup();
+      this.elFlash.classList.remove('on');
+      void this.elFlash.offsetWidth;
+      this.elFlash.classList.add('on');
+    } else {
+      sfx.die();
+    }
     const best = Number(load('homeEarthBest') ?? 0);
     const isBest = this.time > best;
     if (isBest) save('homeEarthBest', String(Math.floor(this.time)));
-    // 星尘结算：存活越久、击杀越多、击败 Boss 越多，获得越多
-    this.lastDust = Math.floor(this.kills / 4 + this.time / 12 + this.bossKills * 25);
+    // 星尘结算：存活越久、击杀越多、击败 Boss 越多，获得越多；守夜成功额外 +60%
+    let dust = Math.floor(this.kills / 4 + this.time / 12 + this.bossKills * 25);
+    if (won) dust = Math.floor(dust * 1.6) + 40;
+    this.lastDust = dust;
     this.meta.dust += this.lastDust;
     save('homeEarthMeta', JSON.stringify(this.meta));
     this.elBoss.classList.remove('on');
-    this.renderMenu(true);
+    this.renderMenu();
   }
 
   private hud() {
@@ -2081,7 +2408,10 @@ export class Game {
     this.elXp.style.width = (this.xp / this.need) * 100 + '%';
     this.elXp.classList.toggle('hit', this.time - this.xpHitT < 0.12);
     this.elLv.textContent = 'Lv ' + this.level;
-    this.elScore.textContent = `${fmt(this.time)}  ·  击杀 ${this.kills}`;
+    // 终局倒计时：让玩家知道这一局有终点，而不是无限刷怪
+    this.elScore.textContent = this.finale
+      ? `${fmt(this.time)}  ·  守夜之夜  ·  击败最后一只 Boss`
+      : `${fmt(this.time)}  ·  击杀 ${this.kills}  ·  守夜 ${fmt(Math.max(0, FINALE_AT - this.time))}`;
     this.totemArrows();
     this.radar();
     let html = '';

@@ -56,6 +56,10 @@
   .dmg{position:absolute;transform:translate(-50%,-50%);font-weight:800;font-size:19px;color:#fff;
     text-shadow:0 0 3px #000,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000;animation:dmgUp .65s ease-out forwards}
   .dmg.crit{color:#ffd54a;font-size:30px}
+  .dmg.back{color:#ffe9a0;font-size:30px;letter-spacing:-.5px;
+    text-shadow:0 0 6px #ff9a3c,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
+  .dmg.graze{color:#bff2ff;font-size:22px;letter-spacing:2px;
+    text-shadow:0 0 8px #3fbfe8,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
   @keyframes dmgUp{0%{opacity:0;transform:translate(-50%,-30%) scale(.5)}15%{opacity:1;transform:translate(-50%,-60%) scale(1.25)}
     100%{opacity:0;transform:translate(-50%,-190%) scale(.9)}}
   /* ── 连击：右侧、雷达下方；称号随连击升级变色 ── */
@@ -112,6 +116,9 @@
   .pk b{font-size:14px}
   .pk small{font-size:11.5px;color:#5b607d;line-height:1.35;min-height:46px}
   .pk em{font-style:normal;font-size:10.5px;color:#fff;background:#8a5fc9;border-radius:8px;padding:2px 8px}
+  .pk-cost{font-size:10.5px;font-weight:800;color:#c0304a;background:#ffe3e6;border-radius:7px;padding:2px 7px;line-height:1.25;max-width:100%}
+  .pk.pact{border:2px solid #ffd54a;background:linear-gradient(#fffdf3,#fff3d4)}
+  .pk.pact.lock{box-shadow:0 0 0 3px #ffd54a,0 0 26px rgba(255,213,74,.55),0 8px 22px rgba(0,0,0,.4)}
   .pk-key{position:absolute;left:6px;top:5px;width:19px;height:19px;border-radius:6px;background:#2b2f4a;color:#fff;font-size:12px;font-weight:800;line-height:19px}
   .pk.shuf{cursor:default;background:#e9ecf8;filter:saturate(.8)}
   .pk.shuf .pk-face{filter:blur(1.2px);opacity:.75}
@@ -198,7 +205,7 @@
 <div id="picker"></div>
 <div id="info" class="hud" style="top:64px"></div>
 <div id="fps" class="hud"></div>
-<div id="hint" class="hud">WASD 移动（自动瞄准射击）· 空格 跳 · F 冲刺 · Shift 加速 · Q/E 或拖拽转镜头 · 升级按 1/2/3 · 滚轮/Z 星球视角 · R 切换天气 · T 快进时间</div>
+<div id="hint" class="hud">WASD 移动（自动瞄准射击）· 空格 跳 · F 冲刺（贴身擦过敌人/弹幕才有无敌）· Shift 加速 · Q/E 或拖拽转镜头 · 升级按 1/2/3 · 滚轮/Z 星球视角 · R 切换天气 · T 快进时间</div>
 <button id="zoomBtn">星球视角</button>
 <button id="weatherBtn">切换天气</button>
 <div id="stick"><div id="knob"></div></div>

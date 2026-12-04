@@ -3,13 +3,13 @@ import { blobShadow } from './fx';
 
 export type Kind = 'bug' | 'beetle' | 'moth' | 'spitter' | 'boss' | 'boar';
 
-export const KINDS: Record<Kind, { hp: number; speed: number; radius: number; dmg: number; xp: number; scale: number; color: number }> = {
-  bug: { hp: 17, speed: 3.4, radius: 1.1, dmg: 6, xp: 1, scale: 1, color: 0x8a5fc9 },
-  beetle: { hp: 68, speed: 2.1, radius: 1.8, dmg: 12, xp: 4, scale: 1.55, color: 0xd2703a },
-  moth: { hp: 10, speed: 5.4, radius: 0.9, dmg: 6, xp: 2, scale: 0.9, color: 0xe86aa0 },
-  spitter: { hp: 24, speed: 3.0, radius: 1.1, dmg: 7, xp: 3, scale: 1, color: 0x6ac45a },
-  boar: { hp: 58, speed: 2.8, radius: 1.5, dmg: 14, xp: 4, scale: 1.2, color: 0xc4574a },
-  boss: { hp: 1600, speed: 2.3, radius: 3.4, dmg: 22, xp: 40, scale: 2.6, color: 0x7a3a9a },
+export const KINDS: Record<Kind, { hp: number; speed: number; radius: number; dmg: number; xp: number; scale: number; color: number; turn: number }> = {
+  bug: { hp: 17, speed: 3.4, radius: 1.1, dmg: 6, xp: 1, scale: 1, color: 0x8a5fc9, turn: 4.5 },
+  beetle: { hp: 68, speed: 2.1, radius: 1.8, dmg: 12, xp: 4, scale: 1.55, color: 0xd2703a, turn: 1.6 },
+  moth: { hp: 10, speed: 5.4, radius: 0.9, dmg: 6, xp: 2, scale: 0.9, color: 0xe86aa0, turn: 6 },
+  spitter: { hp: 24, speed: 3.0, radius: 1.1, dmg: 7, xp: 3, scale: 1, color: 0x6ac45a, turn: 3.2 },
+  boar: { hp: 58, speed: 2.8, radius: 1.5, dmg: 14, xp: 4, scale: 1.2, color: 0xc4574a, turn: 2.4 },
+  boss: { hp: 1600, speed: 2.3, radius: 3.4, dmg: 22, xp: 40, scale: 2.6, color: 0x7a3a9a, turn: 1.2 },
 };
 
 export interface Enemy {
@@ -46,6 +46,12 @@ export interface Enemy {
   wet: boolean;
   /** 冲锋前的地面预警条 */
   tele?: THREE.Mesh;
+  /** 本体原始色（夜晚变暗时用来还原） */
+  baseColor: number;
+  /** 当前所处位置的日照程度 0(暗面)..1(亮面) */
+  lit: number;
+  /** 转身速率（弧度/秒的近似系数）：越重的怪越慢，绕背才有效 */
+  turn: number;
 }
 
 /** 设置全部材质的自发光（受击泛白 / 精英怪金光） */
