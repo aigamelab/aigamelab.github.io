@@ -1,0 +1,136 @@
+/** 零资源的 WebAudio 合成音效：命中 / 击杀 / 拾取 / 升级 / 受伤 */
+let ctx: AudioContext | null = null;
+let master: GainNode | null = null;
+let lastHit = 0;
+
+function ensure(): AudioContext | null {
+  if (!ctx) {
+    const AC = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AC) return null;
+    ctx = new AC();
+    master = ctx.createGain();
+    master.gain.value = 0.35;
+    master.connect(ctx.destination);
+  }
+  if (ctx.state === 'suspended') void ctx.resume();
+  return ctx;
+}
+
+['pointerdown', 'keydown'].forEach((ev) => window.addEventListener(ev, () => ensure(), { once: true }));
+
+function tone(freq: number, dur: number, type: OscillatorType, vol: number, slide = 0, delay = 0) {
+  const c = ensure();
+  if (!c || !master || c.state !== 'running') return;
+  const t = c.currentTime + delay;
+  const o = c.createOscillator();
+  const g = c.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t);
+  if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, freq * slide), t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(master);
+  o.start(t);
+  o.stop(t + dur + 0.02);
+}
+
+function noise(dur: number, vol: number, hp = 800) {
+  const c = ensure();
+  if (!c || !master || c.state !== 'running') return;
+  const n = Math.floor(c.sampleRate * dur);
+  const buf = c.createBuffer(1, n, c.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const s = c.createBufferSource();
+  s.buffer = buf;
+  const f = c.createBiquadFilter();
+  f.type = 'highpass';
+  f.frequency.value = hp;
+  const g = c.createGain();
+  g.gain.value = vol;
+  s.connect(f).connect(g).connect(master);
+  s.start();
+}
+
+export const sfx = {
+  shoot() {
+    tone(520, 0.07, 'square', 0.05, 0.5);
+  },
+  hit(combo: number, crit: boolean) {
+    const now = performance.now();
+    if (now - lastHit < 35) return;
+    lastHit = now;
+    const f = 260 * Math.pow(1.0595, Math.min(12, combo % 13));
+    tone(crit ? f * 1.6 : f, 0.09, crit ? 'triangle' : 'sine', crit ? 0.22 : 0.15, 0.6);
+    noise(0.05, 0.12, 1500);
+  },
+  kill(combo: number) {
+    tone(180 + Math.min(combo, 20) * 8, 0.16, 'sawtooth', 0.12, 0.35);
+    noise(0.12, 0.16, 500);
+  },
+  gem(combo: number) {
+    tone(780 + (combo % 8) * 70, 0.08, 'sine', 0.09);
+  },
+  heal() {
+    tone(520, 0.12, 'sine', 0.16);
+    tone(780, 0.16, 'sine', 0.16, 1, 0.08);
+  },
+  levelup() {
+    [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.22, 'triangle', 0.2, 1, i * 0.08));
+  },
+  hurt() {
+    tone(150, 0.25, 'sawtooth', 0.25, 0.4);
+    noise(0.18, 0.2, 300);
+  },
+  ultReady() {
+    [523, 659, 784, 1047, 1319].forEach((f, i) => tone(f, 0.3, 'triangle', 0.18, 1, i * 0.07));
+  },
+  ult() {
+    tone(60, 0.9, 'sawtooth', 0.4, 4);
+    tone(120, 0.8, 'square', 0.18, 6);
+    noise(0.7, 0.35, 120);
+    [392, 523, 659, 784].forEach((f, i) => tone(f, 0.5, 'triangle', 0.2, 1, 0.1 + i * 0.07));
+  },
+  streak(n: number) {
+    const base = 520 + Math.min(n, 8) * 70;
+    tone(base, 0.12, 'triangle', 0.18, 1);
+    tone(base * 1.5, 0.16, 'triangle', 0.14, 1, 0.07);
+  },
+  spawn() {
+    [660, 880, 1100].forEach((f, i) => tone(f, 0.28, 'sine', 0.16, 1, i * 0.11));
+    tone(1320, 0.45, 'triangle', 0.1, 1, 0.34);
+  },
+  totem() {
+    [392, 523, 659].forEach((f, i) => tone(f, 0.25, 'triangle', 0.18, 1, i * 0.06));
+    noise(0.15, 0.1, 2000);
+  },
+  thunder() {
+    noise(0.35, 0.3, 200);
+    tone(70, 0.4, 'sawtooth', 0.28, 0.5);
+  },
+  tick() {
+    tone(600 + Math.random() * 700, 0.035, 'square', 0.035);
+  },
+  lock() {
+    tone(880, 0.09, 'triangle', 0.12);
+    tone(1320, 0.07, 'sine', 0.06, 1, 0.03);
+  },
+  dash() {
+    noise(0.2, 0.22, 700);
+    tone(300, 0.18, 'sine', 0.14, 2.2);
+  },
+  ready() {
+    tone(900, 0.07, 'sine', 0.08);
+  },
+  nova() {
+    tone(110, 0.4, 'sine', 0.35, 3);
+    noise(0.3, 0.15, 400);
+  },
+  boss() {
+    tone(90, 0.7, 'sawtooth', 0.25, 0.7);
+    tone(135, 0.7, 'sawtooth', 0.18, 0.7, 0.05);
+  },
+  die() {
+    tone(330, 0.6, 'triangle', 0.3, 0.25);
+  },
+};

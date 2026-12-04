@@ -1,0 +1,12 @@
+{
+  "name": "aigamelab-portal",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Game Lab 门户 —— 汇总 gamelibrary 下的游戏并静态托管到 GitHub Pages",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:portal": "node scripts/build.mjs --skip-games",
+    "dev": "node scripts/build.mjs --skip-games && node scripts/serve.mjs",
+    "serve": "node scripts/serve.mjs"
+  }
+}

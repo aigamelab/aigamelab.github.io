@@ -1,0 +1,15 @@
+{
+  "name": "小小家园",
+  "subtitle": "HOME EARTH",
+  "description": "在一颗只有一栋房子大的小星球上种田。白天把星球养成花园，夜里它的背面爬出怪物来吃你的花园 —— 而你白天种下的每一颗果实，都是夜里唯一的子弹。",
+  "tags": ["3D", "生存", "塔防", "建造"],
+  "controls": "WASD / 左摇杆移动，武器自动锁定最近目标，滚轮或右摇杆切换目标；可在球上跳跃，落点可能在地平线之外。",
+  "author": "AI Game Lab",
+  "status": "可玩",
+  "version": "0.1.0",
+  "order": 1,
+  "accent": "#5ce1b0",
+  "cover": "cover.svg",
+  "build": { "kind": "npm" },
+  "copy": ["dist", "cover.svg"]
+}

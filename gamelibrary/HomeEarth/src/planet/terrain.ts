@@ -1,0 +1,425 @@
+import * as THREE from 'three';
+import { mergeVertices, mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { fbm, mulberry32, smoothstep } from '../noise';
+import { PALETTE } from '../palette';
+import { weatherize } from '../weather';
+import { swayify, rippleify } from './anim';
+
+const COLOR_STOPS: [number, number][] = [
+  [-3.0, PALETTE.waterDeep],
+  [-0.4, PALETTE.waterShallow],
+  [0.1, PALETTE.sand],
+  [0.45, PALETTE.sand],
+  [1.0, PALETTE.grass],
+  [2.8, PALETTE.grass],
+  [4.2, PALETTE.forest],
+  [5.6, PALETTE.rock],
+  [7.2, PALETTE.rock],
+  [8.6, PALETTE.snow],
+];
+const _ca = new THREE.Color();
+const _cb = new THREE.Color();
+
+export const PLANET_R = 26;
+const RIVER_DEPTH = 0.85;
+const RIVER_WIDTH = 0.075; // 弧度
+
+const _v = new THREE.Vector3();
+const _q = new THREE.Vector3();
+const _e1 = new THREE.Vector3();
+const _e2 = new THREE.Vector3();
+const _t = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+
+function scratchTangent(p: THREE.Vector3, outA: THREE.Vector3, outB: THREE.Vector3) {
+  const t = Math.abs(p.y) > 0.9 ? new THREE.Vector3(1, 0, 0) : _up;
+  outA.crossVectors(p, t).normalize();
+  outB.crossVectors(p, outA).normalize();
+}
+
+/** 不含河流的原始高度（世界单位，0 = 海平面） */
+export function baseElevation(d: THREE.Vector3, seed: number): number {
+  const x = d.x, y = d.y, z = d.z;
+  // 低频大陆 + 平缓丘陵 + 柔和山脊；去掉高频噪声，地面不再坑坑洼洼
+  const continent = fbm(x * 1.15, y * 1.15, z * 1.15, seed, 3);
+  const cont = (continent - 0.38) * 9;
+  const ridge = 1 - Math.abs(fbm(x * 2.2 + 4, y * 2.2, z * 2.2, seed + 31, 2) * 2 - 1);
+  const mountain = Math.pow(ridge, 2.6) * 5.2 * smoothstep(0.48, 0.74, continent);
+  const rolling = (fbm(x * 3.0, y * 3.0, z * 3.0, seed + 77, 2) - 0.5) * 0.55;
+  return cont + mountain + rolling;
+}
+
+interface RiverSeg {
+  n: THREE.Vector3;
+  m: THREE.Vector3;
+  cosHalf: number;
+}
+
+function randomDir(rand: () => number): THREE.Vector3 {
+  const u = rand() * 2 - 1;
+  const t = rand() * Math.PI * 2;
+  const s = Math.sqrt(1 - u * u);
+  return new THREE.Vector3(s * Math.cos(t), u, s * Math.sin(t));
+}
+
+function downhill(p: THREE.Vector3, seed: number): THREE.Vector3 {
+  scratchTangent(p, _e1, _e2);
+  const eps = 0.035;
+  const h0 = baseElevation(p, seed);
+  const h1 = baseElevation(_t.copy(p).addScaledVector(_e1, eps).normalize(), seed);
+  const h2 = baseElevation(_t.copy(p).addScaledVector(_e2, eps).normalize(), seed);
+  const gx = (h1 - h0) / eps;
+  const gy = (h2 - h0) / eps;
+  const dir = new THREE.Vector3().addScaledVector(_e1, -gx).addScaledVector(_e2, -gy);
+  if (dir.lengthSq() < 1e-8) dir.copy(_e1);
+  return dir.normalize();
+}
+
+/** 用最陡下降法在球面上追出一条真实的下坡水道 */
+function traceRiver(seed: number, rand: () => number): THREE.Vector3[] | null {
+  let start: THREE.Vector3 | null = null;
+  for (let i = 0; i < 60; i++) {
+    const cand = randomDir(rand);
+    if (baseElevation(cand, seed) > 2.4) { start = cand; break; }
+  }
+  if (!start) return null;
+
+  const path: THREE.Vector3[] = [start.clone()];
+  const p = start.clone();
+  for (let step = 0; step < 150; step++) {
+    const dir = downhill(p, seed);
+    p.addScaledVector(dir, 0.022).normalize();
+    path.push(p.clone());
+    if (baseElevation(p, seed) < 0.15) break;
+  }
+  if (path.length < 24) return null;
+  return path;
+}
+
+export class Planet {
+  readonly group = new THREE.Group();
+  readonly seed: number;
+  readonly mesh: THREE.Mesh;
+  readonly water: THREE.Mesh;
+  /** 最近一次 heightAt 采样点的河道强度 0..1（>0.3 视为在水里） */
+  lastFall = 0;
+  private segs: RiverSeg[] = [];
+  private riverPaths: THREE.Vector3[][] = [];
+
+  constructor(seed = 7) {
+    this.seed = seed;
+    this.buildRivers();
+    this.mesh = this.buildTerrain();
+    this.water = this.buildWater();
+    this.group.add(this.buildRivers3D());
+    this.group.add(this.buildProps());
+    this.group.add(this.mesh);
+    this.group.add(this.water);
+  }
+
+  /** 相对海平面的高度（世界单位） */
+  heightAt(d: THREE.Vector3): number {
+    let h = baseElevation(d, this.seed);
+    let fall = 0;
+    for (let i = 0; i < this.segs.length; i++) {
+      const s = this.segs[i];
+      const dn = d.x * s.n.x + d.y * s.n.y + d.z * s.n.z;
+      const dist = Math.abs(dn);
+      if (dist > RIVER_WIDTH) continue;
+      _q.copy(d).addScaledVector(s.n, -dn).normalize();
+      if (_q.dot(s.m) < s.cosHalf) continue;
+      const f = smoothstep(RIVER_WIDTH, RIVER_WIDTH * 0.32, dist);
+      if (f > fall) fall = f;
+    }
+    this.lastFall = fall;
+    return h - RIVER_DEPTH * fall;
+  }
+
+  surfacePoint(d: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
+    return out.copy(d).multiplyScalar(PLANET_R + this.heightAt(d));
+  }
+
+  private buildRivers() {
+    const rand = mulberry32(this.seed * 7919 + 13);
+    for (let i = 0; i < 26 && this.riverPaths.length < 3; i++) {
+      const path = traceRiver(this.seed, rand);
+      if (!path) continue;
+      this.riverPaths.push(path);
+      const step = Math.max(2, Math.floor(path.length / 10));
+      for (let k = 0; k + step < path.length; k += step) {
+        const a = path[k], b = path[k + step];
+        const n = new THREE.Vector3().crossVectors(a, b);
+        if (n.lengthSq() < 1e-9) continue;
+        n.normalize();
+        const m = new THREE.Vector3().addVectors(a, b).normalize();
+        this.segs.push({ n, m, cosHalf: a.dot(m) });
+      }
+    }
+  }
+
+  private buildTerrain(): THREE.Mesh {
+    // 先合并共享顶点，再逐顶点定高、定色、算平滑法线 → 圆润连续的地表
+    let geo: THREE.BufferGeometry = new THREE.IcosahedronGeometry(1, 40);
+    geo.deleteAttribute('normal');
+    geo.deleteAttribute('uv');
+    geo = mergeVertices(geo, 1e-5);
+
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    const count = pos.count;
+    const colors = new Float32Array(count * 3);
+    const col = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      _v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
+      const h = this.heightAt(_v);
+      this.pickColor(h, _v, col);
+      colors[i * 3] = col.r;
+      colors[i * 3 + 1] = col.g;
+      colors[i * 3 + 2] = col.b;
+      const r = PLANET_R + h;
+      pos.setXYZ(i, _v.x * r, _v.y * r, _v.z * r);
+    }
+
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+
+    const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+    weatherize(mat, 'terrain', PLANET_R);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = 'terrain';
+    return mesh;
+  }
+
+  /** 沿海拔做平滑渐变，而不是每个面随机抖色 */
+  private pickColor(h: number, p: THREE.Vector3, out: THREE.Color) {
+    let i = 0;
+    while (i < COLOR_STOPS.length - 2 && h > COLOR_STOPS[i + 1][0]) i++;
+    const [h0, c0] = COLOR_STOPS[i];
+    const [h1, c1] = COLOR_STOPS[i + 1];
+    const t = Math.min(1, Math.max(0, (h - h0) / (h1 - h0)));
+    out.copy(_ca.setHex(c0)).lerp(_cb.setHex(c1), t);
+    // 缓慢的大尺度明暗变化，让草地有层次
+    const tone = fbm(p.x * 4.5, p.y * 4.5, p.z * 4.5, this.seed + 5, 2);
+    out.multiplyScalar(0.93 + tone * 0.14);
+    // 极地积雪
+    if (Math.abs(p.y) > 0.93 && h > 0.05) out.lerp(_cb.setHex(PALETTE.snow), smoothstep(0.93, 0.975, Math.abs(p.y)));
+  }
+
+  private buildWater(): THREE.Mesh {
+    const geo = new THREE.IcosahedronGeometry(PLANET_R, 14);
+    const mat = new THREE.MeshPhongMaterial({
+      color: PALETTE.water,
+      transparent: true,
+      opacity: 0.88,
+      shininess: 80,
+      specular: 0x9fd8ff,
+    });
+    rippleify(mat);
+    const m = new THREE.Mesh(geo, mat);
+    m.name = 'water';
+    return m;
+  }
+
+  private buildRivers3D(): THREE.Group {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshPhongMaterial({
+      color: PALETTE.waterShallow,
+      shininess: 90,
+      specular: 0xcdeeff,
+      flatShading: true,
+    });
+
+    for (const path of this.riverPaths) {
+      const pts = path.filter((_, i) => i % 2 === 0);
+      const verts: number[] = [];
+      const W = RIVER_WIDTH * 0.62;
+      const side = new THREE.Vector3();
+      const tan = new THREE.Vector3();
+      const left = new THREE.Vector3();
+      const right = new THREE.Vector3();
+
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i];
+        const prev = pts[Math.max(0, i - 1)];
+        const next = pts[Math.min(pts.length - 1, i + 1)];
+        tan.subVectors(next, prev);
+        tan.addScaledVector(p, -tan.dot(p)).normalize();
+        side.crossVectors(tan, p).normalize();
+
+        const h = baseElevation(p, this.seed) - RIVER_DEPTH + 0.42;
+        const r = PLANET_R + h;
+        left.copy(p).addScaledVector(side, W).normalize().multiplyScalar(r);
+        right.copy(p).addScaledVector(side, -W).normalize().multiplyScalar(r);
+        verts.push(left.x, left.y, left.z, right.x, right.y, right.z);
+      }
+
+      const idx: number[] = [];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = i * 2, b = a + 1, c = a + 2, d = a + 3;
+        idx.push(a, b, c, b, d, c);
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+      geo.setIndex(idx);
+      geo.computeVertexNormals();
+      g.add(new THREE.Mesh(geo, mat));
+    }
+    return g;
+  }
+
+  /** 程序化低多边形树木 / 岩石，验证美术方向 */
+  private buildProps(): THREE.Group {
+    const g = new THREE.Group();
+    const rand = mulberry32(this.seed * 977 + 3);
+
+    const trunkPos: THREE.Matrix4[] = [];
+    const roundPos: THREE.Matrix4[] = [];
+    const roundCol: number[] = [];
+    const pinePos: THREE.Matrix4[] = [];
+    const pineCol: number[] = [];
+    const rockPos: THREE.Matrix4[] = [];
+    const dummy = new THREE.Object3D();
+    const quat = new THREE.Quaternion();
+    const d = new THREE.Vector3();
+    const placed: THREE.Vector3[] = [];
+    const MIN_COS = Math.cos(2.6 / PLANET_R); // 树与树之间至少隔 2.6 个单位
+
+    let tries = 0;
+    while (trunkPos.length < 150 && tries < 40000) {
+      tries++;
+      randomDirInto(d, rand);
+      const h = this.heightAt(d);
+      if (h < 0.9 || h > 5.0) continue;
+      // 只在「森林带」里长树，其余留成空地，形成一片片树林而不是满地撒
+      const forest = fbm(d.x * 2.6, d.y * 2.6, d.z * 2.6, this.seed + 9, 2);
+      if (forest < 0.5 || rand() > (forest - 0.45) * 5) continue;
+      let ok = true;
+      for (const q of placed) if (q.dot(d) > MIN_COS) { ok = false; break; }
+      if (!ok) continue;
+      placed.push(d.clone());
+
+      quat.setFromUnitVectors(_up, d);
+      const s = 0.85 + rand() * 0.5;
+      const pine = h > 3.4 || rand() < 0.35;
+      dummy.position.copy(d).multiplyScalar(PLANET_R + h - 0.15);
+      dummy.quaternion.copy(quat);
+      dummy.rotateY(rand() * Math.PI * 2);
+      dummy.scale.set(s, s * (0.9 + rand() * 0.3), s);
+      dummy.updateMatrix();
+      trunkPos.push(dummy.matrix.clone());
+      const hue = 0.9 + rand() * 0.25;
+      const c = new THREE.Color(pine ? PALETTE.forest : PALETTE.grassDark).multiplyScalar(hue);
+      (pine ? pinePos : roundPos).push(dummy.matrix.clone());
+      (pine ? pineCol : roundCol).push(c.r, c.g, c.b);
+    }
+
+    tries = 0;
+    while (rockPos.length < 90 && tries < 20000) {
+      tries++;
+      randomDirInto(d, rand);
+      const h = this.heightAt(d);
+      if (h < 0.6 || h > 9) continue;
+      quat.setFromUnitVectors(_up, d);
+      const s = 0.5 + rand() * 1.1;
+      dummy.position.copy(d).multiplyScalar(PLANET_R + h + 0.2 * s);
+      dummy.quaternion.copy(quat);
+      dummy.rotation.z += rand() * 0.6;
+      dummy.scale.set(s, s * 0.8, s);
+      dummy.updateMatrix();
+      rockPos.push(dummy.matrix.clone());
+    }
+
+    // 树干：底部在地面，高 1.6，清晰可见
+    const trunk = new THREE.CylinderGeometry(0.2, 0.3, 1.6, 6);
+    trunk.translate(0, 0.8, 0);
+    g.add(instanced(trunk, PALETTE.wood, trunkPos, undefined, 0.03));
+
+    // 圆冠树：悬在树干上方的低多边形圆球
+    const round = new THREE.IcosahedronGeometry(1.25, 1);
+    round.scale(1, 0.9, 1);
+    round.translate(0, 2.35, 0);
+    g.add(instanced(round, 0xffffff, roundPos, roundCol, 0.03));
+
+    // 松树：两层锥体叠放，下层离地留出树干
+    const c1 = new THREE.ConeGeometry(1.35, 1.7, 7);
+    c1.translate(0, 2.1, 0);
+    const c2 = new THREE.ConeGeometry(0.95, 1.5, 7);
+    c2.translate(0, 3.2, 0);
+    const pineGeo = mergeGeometries([c1, c2])!;
+    g.add(instanced(pineGeo, 0xffffff, pinePos, pineCol, 0.03));
+
+    g.add(instanced(new THREE.IcosahedronGeometry(0.9, 0), PALETTE.rock, rockPos));
+
+    // 草丛：三片细长叶子，按草地色深浅随机，铺满草地增加层次
+    const blade = (rot: number, lean: number) => {
+      const b = new THREE.ConeGeometry(0.16, 1.0, 3);
+      b.translate(0, 0.5, 0);
+      b.rotateZ(lean);
+      b.rotateY(rot);
+      return b;
+    };
+    const grassGeo = mergeGeometries([blade(0, 0.25), blade(2.1, -0.3), blade(4.2, 0.2)])!;
+    const grassPos: THREE.Matrix4[] = [];
+    const grassCol: number[] = [];
+    const flowerPos: THREE.Matrix4[] = [];
+    const flowerCol: number[] = [];
+    const stemPos: THREE.Matrix4[] = [];
+    const petal = [0xff7a8a, 0xffd54a, 0xffffff, 0xc58bff, 0xff9d4a];
+    tries = 0;
+    while ((grassPos.length < 1100 || flowerPos.length < 150) && tries < 60000) {
+      tries++;
+      randomDirInto(d, rand);
+      const h = this.heightAt(d);
+      if (h < 0.55 || h > 3.8) continue;
+      const meadow = fbm(d.x * 3.4, d.y * 3.4, d.z * 3.4, this.seed + 21, 2);
+      quat.setFromUnitVectors(_up, d);
+      dummy.position.copy(d).multiplyScalar(PLANET_R + h - 0.05);
+      dummy.quaternion.copy(quat);
+      dummy.rotateY(rand() * 6.28);
+      if (flowerPos.length < 150 && meadow > 0.52 && rand() < 0.35) {
+        const s = 0.8 + rand() * 0.5;
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        stemPos.push(dummy.matrix.clone());
+        flowerPos.push(dummy.matrix.clone());
+        const c = new THREE.Color(petal[Math.floor(rand() * petal.length)]);
+        flowerCol.push(c.r, c.g, c.b);
+      } else if (grassPos.length < 1100) {
+        const s = 0.7 + rand() * 0.9;
+        dummy.scale.set(s, s * (0.8 + rand() * 0.6), s);
+        dummy.updateMatrix();
+        grassPos.push(dummy.matrix.clone());
+        const c = new THREE.Color(rand() < 0.5 ? PALETTE.grass : PALETTE.grassDark).multiplyScalar(0.85 + rand() * 0.3);
+        grassCol.push(c.r, c.g, c.b);
+      }
+    }
+    g.add(instanced(grassGeo, 0xffffff, grassPos, grassCol, 0.16, 0.1));
+    const stem = new THREE.CylinderGeometry(0.04, 0.05, 0.9, 4);
+    stem.translate(0, 0.45, 0);
+    g.add(instanced(stem, PALETTE.grassDark, stemPos, undefined, 0.1, 0.1));
+    const bloom = new THREE.IcosahedronGeometry(0.26, 0);
+    bloom.translate(0, 1.0, 0);
+    g.add(instanced(bloom, 0xffffff, flowerPos, flowerCol, 0.1, 0.1));
+    return g;
+  }
+}
+
+function randomDirInto(out: THREE.Vector3, rand: () => number) {
+  const u = rand() * 2 - 1;
+  const t = rand() * Math.PI * 2;
+  const s = Math.sqrt(1 - u * u);
+  out.set(s * Math.cos(t), u, s * Math.sin(t));
+  return out;
+}
+
+function instanced(geo: THREE.BufferGeometry, hex: number, mats: THREE.Matrix4[], colors?: number[], sway = 0, base = 0): THREE.InstancedMesh {
+  const mat = new THREE.MeshLambertMaterial({ color: hex, flatShading: true });
+  weatherize(mat, 'prop', PLANET_R);
+  if (sway > 0) swayify(mat, sway, base);
+  const im = new THREE.InstancedMesh(geo, mat, mats.length);
+  for (let i = 0; i < mats.length; i++) im.setMatrixAt(i, mats[i]);
+  if (colors) im.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(colors), 3);
+  im.instanceMatrix.needsUpdate = true;
+  im.frustumCulled = false;
+  return im;
+}

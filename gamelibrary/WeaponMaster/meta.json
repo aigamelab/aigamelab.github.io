@@ -1,0 +1,15 @@
+{
+  "name": "武器大师",
+  "subtitle": "WEAPON MASTER",
+  "description": "单摇杆移动 + 全自动攻击的肉鸽生存。你只管躲，武器自己开火；每熬过一波敌潮就去商店囤装备，集齐三把同名武器自动合成进化 —— 装备叠起来的那一刻，全屏爆炸。",
+  "tags": ["肉鸽", "生存", "合成", "移动端"],
+  "controls": "桌面：WASD / 方向键移动，空格或 Shift 冲刺，P 或 Esc 暂停。手机：屏幕左半区按下出现浮动摇杆，右侧冲刺按钮冲刺 —— 全程无需瞄准，武器自动攻击。",
+  "author": "AI Game Lab",
+  "status": "可玩",
+  "version": "1.0.0",
+  "order": 2,
+  "accent": "#6aa8ff",
+  "cover": "cover.svg",
+  "build": { "kind": "node-script", "script": "build-web.js" },
+  "copy": ["index.html", "dist/web-bundle.js", "cover.svg"]
+}

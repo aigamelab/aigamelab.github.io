@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750" role="img" aria-label="武器大师：环绕的武器与霓虹光">
+  <defs>
+    <radialGradient id="wm-bg" cx="50%" cy="46%" r="70%">
+      <stop offset="0" stop-color="#17202b"/>
+      <stop offset="0.55" stop-color="#0a0d13"/>
+      <stop offset="1" stop-color="#05060a"/>
+    </radialGradient>
+    <radialGradient id="wm-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#7cf0c9" stop-opacity="0.5"/>
+      <stop offset="0.55" stop-color="#3a7cff" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#3a7cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="wm-blade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f2fff9"/>
+      <stop offset="0.5" stop-color="#9cf7d8"/>
+      <stop offset="1" stop-color="#3fd3a4"/>
+    </linearGradient>
+    <linearGradient id="wm-ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7cf0c9" stop-opacity="0.9"/>
+      <stop offset="0.5" stop-color="#7cf0c9" stop-opacity="0.1"/>
+      <stop offset="1" stop-color="#6aa8ff" stop-opacity="0.65"/>
+    </linearGradient>
+    <filter id="wm-blur" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <filter id="wm-soft" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+    <pattern id="wm-scan" width="4" height="4" patternUnits="userSpaceOnUse">
+      <rect width="4" height="1.2" fill="#ffffff" opacity="0.03"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="750" fill="url(#wm-bg)"/>
+
+  <g stroke="#7cf0c9" stroke-opacity="0.07" fill="none">
+    <path d="M0 150h1200M0 300h1200M0 450h1200M0 600h1200"/>
+    <path d="M150 0v750M400 0v750M600 0v750M800 0v750M1050 0v750"/>
+  </g>
+
+  <ellipse cx="600" cy="375" rx="420" ry="330" fill="url(#wm-glow)"/>
+
+  <g filter="url(#wm-blur)" opacity=".55">
+    <circle cx="600" cy="375" r="168" fill="#5ce1b0" opacity=".35"/>
+  </g>
+
+  <circle cx="600" cy="375" r="196" fill="none" stroke="url(#wm-ring)" stroke-width="2"/>
+  <circle cx="600" cy="375" r="258" fill="none" stroke="#6aa8ff" stroke-opacity=".18" stroke-width="1.5" stroke-dasharray="4 10"/>
+  <circle cx="600" cy="375" r="318" fill="none" stroke="#7cf0c9" stroke-opacity=".12" stroke-width="1.5" stroke-dasharray="2 14"/>
+
+  <g stroke="#7cf0c9" stroke-opacity=".35" stroke-width="2">
+    <path d="M600 118v54M600 578v54M343 375h54M803 375h54"/>
+  </g>
+
+  <g transform="translate(600 375)">
+    <g filter="url(#wm-soft)" opacity=".85">
+      <path d="M0-104l74 52-28 88h-92l-28-88z" fill="#0d2e2a" stroke="#7cf0c9" stroke-opacity=".65" stroke-width="2"/>
+    </g>
+    <path d="M0-84l56 40-21 66h-70l-21-66z" fill="#0b1a20" stroke="#5ce1b0" stroke-opacity=".5" stroke-width="1.5"/>
+    <g fill="none" stroke="#bffeeb" stroke-width="3" stroke-linecap="round" opacity=".9">
+      <path d="M-18 6l12 16 26-30"/>
+    </g>
+  </g>
+
+  <g transform="translate(352 300) rotate(-24)">
+    <path d="M-8 96h16v58H-8z" fill="#2b3b46"/>
+    <path d="M0-118l20 46-20 128-20-128z" fill="url(#wm-blade)"/>
+    <path d="M0-118l20 46-20 26-20-26z" fill="#f4fffb" opacity=".9"/>
+    <path d="M-38 66h76v14h-76z" fill="#7cf0c9" opacity=".8"/>
+    <path d="M-10 80h20v18H-10z" fill="#1b2a33"/>
+  </g>
+
+  <g transform="translate(848 300) rotate(24)">
+    <path d="M-9 92h18v62H-9z" fill="#2b3b46"/>
+    <path d="M-14 26h28v66h-28z" fill="#243642" stroke="#7cf0c9" stroke-opacity=".5"/>
+    <path d="M-22-116h44l-8 132h-28z" fill="url(#wm-blade)" opacity=".9"/>
+    <path d="M-30 2h60v16h-60z" fill="#7cf0c9" opacity=".7"/>
+    <circle cx="0" cy="60" r="10" fill="#7cf0c9" opacity=".55"/>
+  </g>
+
+  <g transform="translate(600 662)" opacity=".9">
+    <g fill="#6aa8ff">
+      <rect x="-118" y="0" width="58" height="7" rx="3.5" opacity=".7"/>
+      <rect x="-44" y="-12" width="30" height="7" rx="3.5" opacity=".5"/>
+      <rect x="32" y="6" width="76" height="7" rx="3.5" opacity=".6"/>
+    </g>
+  </g>
+
+  <g fill="#5ce1b0">
+    <circle cx="248" cy="186" r="2.6" opacity=".7"/>
+    <circle cx="986" cy="212" r="2.2" opacity=".6"/>
+    <circle cx="1024" cy="548" r="3" opacity=".5"/>
+    <circle cx="196" cy="556" r="2.4" opacity=".55"/>
+    <circle cx="880" cy="90" r="1.8" opacity=".4"/>
+    <circle cx="300" cy="652" r="1.8" opacity=".35"/>
+  </g>
+
+  <rect width="1200" height="750" fill="url(#wm-scan)"/>
+  <rect width="1200" height="750" fill="none" stroke="#7cf0c9" stroke-opacity=".08" stroke-width="2"/>
+</svg>

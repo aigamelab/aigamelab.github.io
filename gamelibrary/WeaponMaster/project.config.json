@@ -1,0 +1,14 @@
+{
+  "description": "武器大师 WeaponMaster",
+  "compileType": "game",
+  "libVersion": "2.30.0",
+  "appid": "touristappid",
+  "projectname": "WeaponMaster",
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "postcss": true,
+    "minified": true,
+    "newFeature": true
+  }
+}
