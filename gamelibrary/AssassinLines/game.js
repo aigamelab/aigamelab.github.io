@@ -2727,9 +2727,19 @@ wx.onTouchStart(function (res) {
     // Bot 模式：屏蔽摇杆触摸（上方菜单/暂停/升级卡已处理）
     if (_autoBotEnabled) return;
 
-    // 桌面端：游戏内左键不再触发摇杆（移动=键盘、蓄力瞬移=右键），
-    // 菜单/暂停/升级卡等按钮已在上面处理，不受影响
-    if (window.__IS_DESKTOP__) return;
+    // 桌面端：左键在纯游戏画面（未命中上方任何 UI）时 = 蓄力瞬移（移动仍用键盘）。
+    // 菜单/暂停/升级卡/复活等按钮已在上面处理，命中 UI 时会提前 return，不会走到这里。
+    if (window.__IS_DESKTOP__) {
+      joy.right.id = id; joy.right.active = true;
+      if (player && !player.isTeleporting && !player.isFrozen()) {
+        player.isCharging = true;
+        player.chargeStartTime = perfNow();
+        player.chargeProgress = 0;
+        player.isCharged = false;
+      }
+      _desktopAimAt(tx, ty);
+      return;
+    }
 
     // 基于到摇杆中心的距离判断归属（避免右摇杆落在左半屏被误分配）
     const dL = (tx - L_CX) * (tx - L_CX) + (ty - L_CY) * (ty - L_CY);
@@ -2785,9 +2795,14 @@ wx.onTouchMove(function (res) {
       _joyCalc(joy.left, _tp.x, _tp.y, L_CX, L_CY);
     }
     if (joy.right.id === id) {
-      _joyCalc(joy.right, _tp.x, _tp.y, R_CX, R_CY);
-      if (player && player.isCharging) {
-        player.updateTargetFromJoystick(joy.right.dx, joy.right.dy, joy.right.dist);
+      if (window.__IS_DESKTOP__) {
+        // 桌面端：蓄力方向 = 玩家指向鼠标（而非摇杆中心向量）
+        _desktopAimAt(_tp.x, _tp.y);
+      } else {
+        _joyCalc(joy.right, _tp.x, _tp.y, R_CX, R_CY);
+        if (player && player.isCharging) {
+          player.updateTargetFromJoystick(joy.right.dx, joy.right.dy, joy.right.dist);
+        }
       }
     }
   }
@@ -2847,10 +2862,28 @@ wx.onTouchCancel(function (res) {
 });
 
 // ========== 桌面键鼠支持（Web 版适配，触屏不受影响） ==========
-// 键盘 WASD / 方向键 → 移动（左摇杆）；鼠标右键按住 → 蓄力，松开 → 朝鼠标方向瞬移（右摇杆）
+// 键盘 WASD / 方向键 → 移动（左摇杆）；鼠标左键按住 → 蓄力，松开 → 朝鼠标方向瞬移（右摇杆）。
+// 左键同时承担 UI 点击：命中菜单/按钮/面板时由 onTouchStart 优先消费，只有落在纯游戏画面时才蓄力。
+
+// 桌面端：把屏幕设计坐标转为世界坐标，计算"玩家 → 鼠标"的蓄力方向（供左键蓄力瞬移用）
+function _desktopAimAt(sx, sy) {
+  if (!player) return;
+  var wx = sx + camera.x; // 屏幕坐标 → 世界坐标（考虑摄像机偏移）
+  var wy = sy + camera.y;
+  var dx = wx - player.x;
+  var dy = wy - player.y;
+  var len = Math.sqrt(dx * dx + dy * dy);
+  if (len < 1) { dx = 0; dy = 0; } else { dx /= len; dy /= len; }
+  joy.right.dx = dx;
+  joy.right.dy = dy;
+  joy.right.dist = 1;
+  if (player.isCharging) {
+    player.updateTargetFromJoystick(dx, dy, 1);
+  }
+}
+
 (function _initDesktopControls() {
   var keys = {};
-  var aiming = false;
   var KB_JOY_ID = -2; // 键盘移动的虚拟触点 id
 
   function applyKeyboard() {
@@ -2884,54 +2917,8 @@ wx.onTouchCancel(function (res) {
   window.addEventListener('keyup', function (e) { onKey(e, false); });
   window.addEventListener('blur', function () { keys = {}; applyKeyboard(); });
 
-  function aimAt(mx, my) {
-    if (!player) return;
-    var wx = mx + camera.x; // 屏幕坐标 → 世界坐标（考虑摄像机偏移）
-    var wy = my + camera.y;
-    var dx = wx - player.x;
-    var dy = wy - player.y;
-    var len = Math.sqrt(dx * dx + dy * dy);
-    if (len < 1) { dx = 0; dy = 0; } else { dx /= len; dy /= len; }
-    joy.right.dx = dx;
-    joy.right.dy = dy;
-    joy.right.dist = 1;
-    if (player.isCharging) {
-      player.updateTargetFromJoystick(dx, dy, 1);
-    }
-  }
-
-  window.addEventListener('mousedown', function (e) {
-    if (e.button !== 2) return; // 只处理右键
-    e.preventDefault();
-    if (!_gameReady || Menu.getScene() !== 'playing') return;
-    aiming = true;
-    if (player && !player.isTeleporting && !player.isFrozen()) {
-      joy.right.id = -3;
-      joy.right.active = true;
-      player.isCharging = true;
-      player.chargeStartTime = perfNow();
-      player.chargeProgress = 0;
-      player.isCharged = false;
-    }
-    aimAt(e.clientX, e.clientY);
-  });
-  window.addEventListener('mousemove', function (e) {
-    if (aiming) aimAt(e.clientX, e.clientY);
-  });
-  window.addEventListener('mouseup', function (e) {
-    if (e.button !== 2 || !aiming) return;
-    aiming = false;
-    joy.right.id = null;
-    joy.right.active = false;
-    joy.right.dx = 0; joy.right.dy = 0; joy.right.dist = 0;
-    if (player) {
-      if (player.isCharged && player.targetX !== null && !player.isTeleporting) {
-        player.startTeleport();
-      } else {
-        player.cancelCharge();
-      }
-    }
-  });
+  // 左键蓄力瞬移由 onTouchStart / onTouchMove / onTouchEnd 复用 touch 事件流驱动，
+  // 以保证「UI 点击优先」且不与 wx-shim 的左键→touch 映射双触发；这里只屏蔽右键菜单。
   window.addEventListener('contextmenu', function (e) { e.preventDefault(); });
 })();
 
