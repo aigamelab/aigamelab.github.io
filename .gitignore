@@ -15,3 +15,6 @@ Thumbs.db
 # 日志
 *.log
 npm-debug.log*
+
+# 游戏构建产物（CI 每次重新构建）
+gamelibrary/*/dist/
