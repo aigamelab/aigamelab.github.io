@@ -1,0 +1,15 @@
+{
+  "name": "咕咕农场",
+  "subtitle": "GUGU FARM",
+  "description": "横屏放置经营。养一群会下金蛋的母鸡，收蛋、卖蛋、升级农场一路自动化，再推镜走进远处的农庄生活。",
+  "tags": ["放置", "经营", "模拟", "休闲"],
+  "controls": "鼠标点击交互：轻点地上的蛋收蛋、轻点母鸡/鸡舍/投喂机/卖蛋机等物件互动；所有入口都在场景里（远景小屋可推镜进入农庄生活）。",
+  "author": "AI Game Lab",
+  "status": "可玩",
+  "version": "1.0.0",
+  "order": 4,
+  "accent": "#e8a33d",
+  "cover": "cover.svg",
+  "build": { "kind": "node-script", "script": "build-web.js" },
+  "copy": ["index.html", "dist/bundle.js", "cover.svg"]
+}

@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750" role="img" aria-label="咕咕农场：下金蛋的母鸡">
+  <defs>
+    <radialGradient id="cf-bg" cx="50%" cy="42%" r="75%">
+      <stop offset="0" stop-color="#f7e7b8"/>
+      <stop offset="0.55" stop-color="#ecc97e"/>
+      <stop offset="1" stop-color="#d99a3d"/>
+    </radialGradient>
+    <radialGradient id="cf-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#fff6d8" stop-opacity="0.9"/>
+      <stop offset="0.6" stop-color="#ffd970" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#ffd970" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="cf-egg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff3c4"/>
+      <stop offset="1" stop-color="#f4c968"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1200" height="750" fill="url(#cf-bg)"/>
+
+  <!-- 草地 -->
+  <path d="M0 600 Q300 560 600 600 T1200 600 V750 H0 Z" fill="#7fae5a"/>
+  <path d="M0 640 Q300 610 600 640 T1200 640 V750 H0 Z" fill="#66914a"/>
+
+  <ellipse cx="600" cy="360" rx="460" ry="340" fill="url(#cf-glow)"/>
+
+  <!-- 母鸡 -->
+  <g transform="translate(600 380)">
+    <!-- 尾巴 -->
+    <path d="M-150-60q-60-70-40-150q8-20 30-18q46 6 60 78q8 40-20 92z" fill="#b97a3a"/>
+    <!-- 身体 -->
+    <ellipse cx="-20" cy="20" rx="180" ry="130" fill="#f4e3c0"/>
+    <!-- 翅膀 -->
+    <ellipse cx="-50" cy="30" rx="105" ry="72" fill="#e3c993"/>
+    <!-- 头 -->
+    <circle cx="120" cy="-95" r="78" fill="#f4e3c0"/>
+    <!-- 鸡冠 -->
+    <path d="M95-168q14-34 46-40q28-4 34 22q-22-6-44 8q-20 12-36 10z" fill="#d94f4f"/>
+    <path d="M120-175q20-20 44-18q-8 24-22 30q-14 6-22-12z" fill="#d94f4f"/>
+    <!-- 嘴 -->
+    <path d="M196-98l36 6l-32 20z" fill="#e8983a"/>
+    <!-- 眼睛 -->
+    <circle cx="142" cy="-104" r="9" fill="#3a2a1a"/>
+    <circle cx="145" cy="-107" r="3" fill="#fff"/>
+    <!-- 腿 -->
+    <rect x="-60" y="140" width="14" height="66" rx="6" fill="#d99a3d"/>
+    <rect x="30" y="140" width="14" height="66" rx="6" fill="#d99a3d"/>
+  </g>
+
+  <!-- 金蛋 -->
+  <g>
+    <ellipse cx="470" cy="620" rx="44" ry="54" fill="url(#cf-egg)"/>
+    <ellipse cx="570" cy="640" rx="50" ry="60" fill="url(#cf-egg)"/>
+    <ellipse cx="680" cy="620" rx="40" ry="50" fill="url(#cf-egg)"/>
+    <ellipse cx="740" cy="600" rx="34" ry="42" fill="url(#cf-egg)"/>
+    <ellipse cx="430" cy="590" rx="30" ry="38" fill="url(#cf-egg)"/>
+  </g>
+
+  <!-- 标题 -->
+  <g font-family="sans-serif" text-anchor="middle">
+    <text x="600" y="150" font-size="96" font-weight="800" fill="#5b3a12">咕咕农场</text>
+    <text x="600" y="205" font-size="34" letter-spacing="10" fill="#7a5220">GUGU FARM</text>
+  </g>
+
+  <!-- 装饰星点 -->
+  <g fill="#fff8e0">
+    <circle cx="220" cy="180" r="5" opacity=".8"/>
+    <circle cx="1010" cy="150" r="4" opacity=".7"/>
+    <circle cx="980" cy="250" r="3" opacity=".6"/>
+    <circle cx="180" cy="300" r="3" opacity=".5"/>
+    <circle cx="1080" cy="330" r="4" opacity=".6"/>
+  </g>
+</svg>
