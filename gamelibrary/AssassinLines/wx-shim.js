@@ -20,6 +20,12 @@
   var _mouseActive = false;
   var _mouseId = -1; // 鼠标模拟的固定触点 id（不与真实 touch.identifier 冲突）
 
+  // 桌面端检测：无触摸 + 精确指针（鼠标）→ 隐藏虚拟摇杆，完全由键鼠操作。
+  // 触屏设备（手机/平板/触屏笔记本）仍保留摇杆，行为与微信版一致。
+  window.__IS_DESKTOP__ =
+    (typeof navigator !== 'undefined' && (navigator.maxTouchPoints || 0) === 0) &&
+    !('ontouchstart' in window);
+
   /* ---------------- Canvas / 图片 ---------------- */
 
   function createCanvas() {

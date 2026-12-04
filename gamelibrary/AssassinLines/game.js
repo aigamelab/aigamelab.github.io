@@ -2727,6 +2727,10 @@ wx.onTouchStart(function (res) {
     // Bot 模式：屏蔽摇杆触摸（上方菜单/暂停/升级卡已处理）
     if (_autoBotEnabled) return;
 
+    // 桌面端：游戏内左键不再触发摇杆（移动=键盘、蓄力瞬移=右键），
+    // 菜单/暂停/升级卡等按钮已在上面处理，不受影响
+    if (window.__IS_DESKTOP__) return;
+
     // 基于到摇杆中心的距离判断归属（避免右摇杆落在左半屏被误分配）
     const dL = (tx - L_CX) * (tx - L_CX) + (ty - L_CY) * (ty - L_CY);
     const dR = (tx - R_CX) * (tx - R_CX) + (ty - R_CY) * (ty - R_CY);
@@ -4332,8 +4336,9 @@ function _loopBody() {
     drawMinimap();
   }
 
-  // 双摇杆（暂停/Game Over/卡片面板时不绘制；Bot 模式时也不绘制以减少视觉干扰）
-  if (!_gamePaused && (!game || (game.state !== 'gameover' && game.state !== 'charSelect' && game.state !== 'evolutionSelect')) && !_autoBotEnabled) {
+  // 双摇杆（暂停/Game Over/卡片面板时不绘制；Bot 模式时也不绘制以减少视觉干扰；
+  // 桌面端键鼠模式下同样不绘制摇杆 UI）
+  if (!window.__IS_DESKTOP__ && !_gamePaused && (!game || (game.state !== 'gameover' && game.state !== 'charSelect' && game.state !== 'evolutionSelect')) && !_autoBotEnabled) {
     drawJoystick(L_CX, L_CY, joy.left, false);
     drawJoystick(R_CX, R_CY, joy.right, player && player.isCharged);
   }
