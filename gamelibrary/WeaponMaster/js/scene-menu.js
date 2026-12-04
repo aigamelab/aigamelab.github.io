@@ -60,6 +60,13 @@ module.exports = {
     }
   },
   render: function (ctx) {
+    // 每帧重算布局，保证窗口/全屏 resize 后按钮命中区域跟着视口走
+    var l = layout();
+    extractBtn = l.extractBtn;
+    trainBtn = l.trainBtn;
+    dailyBtn = l.dailyBtn;
+    codexBtn = l.codexBtn;
+    metaBtn = l.metaBtn;
     var w = core.platform.width, h = core.platform.height;
     var s = Input.getScale();
     // 标题

@@ -49,6 +49,9 @@ module.exports = {
   render: function (ctx) {
     var w = core.platform.width, h = core.platform.height;
     var s = Input.getScale();
+    // 每帧重算按钮位置，保证窗口/全屏 resize 后命中区域跟着视口走
+    startBtn = { x: w / 2 - 100 * s, y: h - 84 * s, w: 200 * s, h: 52 * s };
+    backBtn = { x: 20 * s, y: h - 78 * s, w: 110 * s, h: 44 * s };
     UI.drawText(ctx, '选择地图与难度', w / 2, h * 0.06, { size: Math.round(26 * s), align: 'center', baseline: 'middle', bold: true, color: UI.COLORS.text });
     UI.drawText(ctx, '🪙 钱包 ' + core.state.wallet + ' · 开局固定 🗡️小刀+🔫手枪（局内捡武器成长）', w / 2, h * 0.13, { size: Math.round(14 * s), align: 'center', baseline: 'middle', color: UI.COLORS.accent });
 

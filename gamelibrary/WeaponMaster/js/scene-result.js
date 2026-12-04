@@ -60,6 +60,10 @@ module.exports = {
   render: function (ctx) {
     var w = core.platform.width, h = core.platform.height;
     var s = Input.getScale();
+    var bw = 240 * s, bh = 56 * s; // 每帧重算按钮，保证 resize 后命中区域跟随视口
+    restartBtn = { x: w / 2 - bw - 12 * s, y: h * 0.78, w: bw, h: bh };
+    menuBtn = { x: w / 2 + 12 * s, y: h * 0.78, w: bw, h: bh };
+    shareBtn = { x: w / 2 - 120 * s, y: h * 0.78 + bh + 10 * s, w: 240 * s, h: 44 * s };
     var st = data.stats;
     var title;
     var lines;

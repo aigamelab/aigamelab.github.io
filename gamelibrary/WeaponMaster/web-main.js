@@ -3,15 +3,7 @@
 
 (function () {
   var canvas = document.getElementById('game');
-  var dpr = window.devicePixelRatio || 1;
-  var width = window.innerWidth;
-  var height = window.innerHeight;
-  canvas.width = Math.round(width * dpr);
-  canvas.height = Math.round(height * dpr);
-  canvas.style.width = width + 'px';
-  canvas.style.height = height + 'px';
   var ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
   var isTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0);
 
   // 键盘（桌面 WASD / 方向键移动，P / Esc 暂停）
@@ -37,9 +29,9 @@
   var platform = {
     kind: 'web',
     touch: isTouch,
-    width: width,
-    height: height,
-    dpr: dpr,
+    width: 0,
+    height: 0,
+    dpr: 1,
     canvas: canvas,
     ctx: ctx,
     safeTop: 0, safeLeft: 0, safeRight: 0, safeBottom: 0,
@@ -82,6 +74,24 @@
       }
     }
   };
+
+  // 画布尺寸/缩放自适应：窗口或全屏（iframe 内 resize）变化时重算。
+  // 否则全屏后 canvas 物理尺寸与视口不同步，导致点击坐标错位、按钮"点不到"。
+  function resize() {
+    var d = window.devicePixelRatio || 1;
+    var w = window.innerWidth;
+    var h = window.innerHeight;
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(h * d);
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    ctx.setTransform(d, 0, 0, d, 0, 0);
+    platform.width = w;
+    platform.height = h;
+    platform.dpr = d;
+  }
+  resize();
+  window.addEventListener('resize', resize);
 
   var core = require('./js/core.js');
   core.init(platform);

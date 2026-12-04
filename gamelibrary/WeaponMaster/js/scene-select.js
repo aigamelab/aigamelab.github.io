@@ -69,6 +69,7 @@ module.exports = {
     }
   },
   render: function (ctx) {
+    layout(); // 每帧重算，保证窗口/全屏 resize 后命中区域跟着视口走
     var w = core.platform.width, h = core.platform.height;
     var s = Input.getScale();
     UI.drawText(ctx, CT.training + ' · ' + CT.charSelect, w / 2, h * 0.05, { size: Math.round(30 * s), align: 'center', baseline: 'middle', bold: true, color: UI.COLORS.text });
