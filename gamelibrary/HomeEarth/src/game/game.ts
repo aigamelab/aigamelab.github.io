@@ -71,6 +71,34 @@ export interface Stats {
   range: number;
 }
 
+/** 本局天敌主题：决定刷什么敌人、缺什么就会卡住 */
+export type ThemeId = 'burn' | 'shell' | 'rot';
+
+/**
+ * 每局抽一个主题，全场只有这一个天敌。
+ * 好处是玩家只需要记住「这一局怕什么」，而不是背一张元素表。
+ */
+export const THEMES: Record<ThemeId, { name: string; css: string; kind: Kind; told: string; what: string }> = {
+  burn: {
+    name: '野火', css: '#e8452c', kind: 'moth',
+    told: '本局天敌：野火飞蛾 · 处于燃烧时减伤，捡「水囊」浇灭它',
+    what: '燃烧的敌人被浇灭后才会掉血',
+  },
+  shell: {
+    name: '硬壳', css: '#b0703a', kind: 'beetle',
+    told: '本局天敌：硬壳甲虫 · 正面打不动，捡「碎甲锤」或绕到背后',
+    what: '装甲怪正面减伤 40%',
+  },
+  rot: {
+    name: '腐毒', css: '#7ccf5a', kind: 'spitter',
+    told: '本局天敌：腐毒喷吐者 · 满地毒池，捡「解毒面罩」才敢踩进去',
+    what: '毒池每秒 7 点，没有面罩只能绕',
+  },
+};
+
+/** 升级卡的类型：每条卡必须归入一类，stat 类不许超过池子 40% */
+type Tag = 'counter' | 'decision' | 'stat';
+
 interface Upgrade {
   id: string;
   icon: string;
@@ -81,26 +109,113 @@ interface Upgrade {
   apply: (g: Game) => void;
   /** 宝箱契约的代价说明；有这一项才会出现在宝箱三选一里 */
   cost?: string;
+  tag: Tag;
+  /** counter 类必须声明它克制哪个主题 */
+  counter?: ThemeId;
+  /** 卡面预览：显示成「18 → 23」这样的一行，让数值成长看得见 */
+  previews?: (g: Game) => string[];
 }
 
-const UPGRADES: Upgrade[] = [  { id: 'dmg', icon: '伤', name: '爆汁强化', desc: '子弹伤害 +30%', color: '#e8452c', max: 8, apply: (g) => (g.s.dmg *= 1.3) },
-  { id: 'rate', icon: '速', name: '疾风连射', desc: '射击速度 +22%', color: '#f0a43a', max: 8, apply: (g) => (g.s.interval *= 0.82) },
-  { id: 'multi', icon: '多', name: '多重射击', desc: '每次多发射 1 颗子弹', color: '#d9558f', max: 4, apply: (g) => (g.s.bullets += 1) },
-  { id: 'pierce', icon: '穿', name: '穿透果核', desc: '子弹多穿透 1 个敌人', color: '#8a5fc9', max: 4, apply: (g) => (g.s.pierce += 1) },
-  { id: 'splash', icon: '溅', name: '溅射果汁', desc: '命中时爆开，波及周围敌人', color: '#ff7a59', max: 4, apply: (g) => (g.s.splash += 1) },
-  { id: 'homing', icon: '追', name: '追踪果核', desc: '子弹会拐弯追向敌人', color: '#4a7be0', max: 3, apply: (g) => (g.s.homing += 1) },
-  { id: 'range', icon: '远', name: '远望镜', desc: '射程 +20%', color: '#2f84d8', max: 4, apply: (g) => (g.s.range += 0.2) },
-  { id: 'nova', icon: '震', name: '大地震击', desc: '每 6 秒震出一圈冲击波，击退并重创周围敌人', color: '#b0703a', max: 4, apply: (g) => (g.s.nova += 1) },
-  { id: 'orbit', icon: '环', name: '环绕西瓜', desc: '多 1 颗围着你转的西瓜', color: '#5fb85a', max: 6, apply: (g) => (g.s.orbs += 1) },
-  { id: 'speed', icon: '步', name: '轻盈步伐', desc: '移动速度 +12%', color: '#3f9fd8', max: 5, apply: (g) => (g.s.speed *= 1.12) },
+/**
+ * 升级池。
+ * 规矩：tag 为 stat 的卡占比不超过 40%（见 §3.5 C1），
+ * counter 类每局前 3 次升级必出一张（见 §3.2）。
+ */
+const UPGRADES: Upgrade[] = [
+  // ── counter：针对本局主题的解法 ──
   {
-    id: 'hp', icon: '命', name: '壮壮体魄', desc: '最大生命 +25，并回复 30%', color: '#e0486a', max: 6,
-    apply: (g) => { g.s.maxHp += 25; g.hp = Math.min(g.s.maxHp, g.hp + g.s.maxHp * 0.3); },
+    id: 'k_shell', icon: '碎', name: '碎甲锤', color: '#e8b82c', max: 3, tag: 'counter', counter: 'shell',
+    desc: '对装甲的正面伤害 +90%（打壳子不再吃亏）',
+    previews: (g) => [`正面 ${mlt(g.frontMul)} → ${mlt(g.frontMul + 0.9)}`],
+    apply: (g) => { g.frontMul += 0.9; },
   },
-  { id: 'magnet', icon: '磁', name: '磁力手套', desc: '拾取范围 +50%', color: '#4fc3b4', max: 4, apply: (g) => (g.s.pick *= 1.5) },
-  { id: 'crit', icon: '暴', name: '会心一击', desc: '暴击率 +12%，暴击双倍伤害', color: '#e8b82c', max: 5, apply: (g) => (g.s.crit += 0.12) },
-  { id: 'regen', icon: '愈', name: '光合作用', desc: '每秒回复 0.8 点生命', color: '#7ccf5a', max: 5, apply: (g) => (g.s.regen += 0.8) },
-  { id: 'vamp', icon: '吸', name: '嗜血果实', desc: '击杀敌人有 12% 几率回复 4 点生命', color: '#c0306a', max: 4, apply: (g) => (g.s.vamp += 1) },
+  {
+    id: 'k_wet', icon: '水', name: '水囊', color: '#3f9fd8', max: 3, tag: 'counter', counter: 'burn',
+    desc: '命中燃烧敌人即浇灭 0.8 秒；代价：湿身移速 -8%',
+    previews: (g) => [`浇灭 ${(g.wetPower * 0.8).toFixed(1)}s → ${((g.wetPower + 1) * 0.8).toFixed(1)}s`],
+    apply: (g) => { g.wetPower += 1; g.s.speed *= 0.92; },
+  },
+  {
+    id: 'k_mask', icon: '罩', name: '解毒面罩', color: '#7ccf5a', max: 3, tag: 'counter', counter: 'rot',
+    desc: '可进入毒池、毒伤减半；代价：拾取范围 -20%',
+    previews: (g) => [`毒伤 ${Math.round(100 * Math.pow(0.5, g.mask))}% → ${Math.round(50 * Math.pow(0.5, g.mask))}%`],
+    apply: (g) => { g.mask += 1; g.s.pick *= 0.8; },
+  },
+  // ── decision：改变一个明确的取舍 ──
+  {
+    id: 'd_scope', icon: '镜', name: '远望镜', color: '#2f84d8', max: 3, tag: 'decision',
+    desc: '射程 +45%；代价：射程外也看不见背后的敌人',
+    previews: (g) => [`射程 ${g.rangeMul.toFixed(2)} → ${(g.rangeMul * 1.45).toFixed(2)}`],
+    apply: (g) => { g.s.range *= 1.45; },
+  },
+  {
+    id: 'd_multi', icon: '多', name: '多重射击', color: '#d9558f', max: 3, tag: 'decision',
+    desc: '每次多 1 颗子弹；代价：单发伤害 -12%',
+    previews: (g) => [`弹数 ${g.s.bullets} → ${g.s.bullets + 1}`, `伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 0.88)}`],
+    apply: (g) => { g.s.bullets += 1; g.s.dmg *= 0.88; },
+  },
+  {
+    id: 'd_frenzy', icon: '狂', name: '暴走果核', color: '#e8452c', max: 3, tag: 'decision',
+    desc: '射速 +35%；代价：射程 -18%',
+    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval / 1.35).toFixed(2)}s`],
+    apply: (g) => { g.s.interval /= 1.35; g.s.range *= 0.82; },
+  },
+  {
+    id: 'd_heavy', icon: '重', name: '重弹', color: '#b0703a', max: 3, tag: 'decision',
+    desc: '单发伤害 +65%；代价：射速 -22%',
+    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.65)}`],
+    apply: (g) => { g.s.dmg *= 1.65; g.s.interval *= 1.22; },
+  },
+  {
+    id: 'd_orbit', icon: '环', name: '环绕西瓜', color: '#5fb85a', max: 4, tag: 'decision',
+    desc: '多 1 颗环绕西瓜（近身自动输出）；代价：移速 -6%',
+    previews: (g) => [`环绕 ${g.s.orbs} → ${g.s.orbs + 1}`, `移速 ${mlt(g.s.speed)} → ${mlt(g.s.speed * 0.94)}`],
+    apply: (g) => { g.s.orbs += 1; g.s.speed *= 0.94; },
+  },
+  {
+    id: 'd_hp', icon: '命', name: '壮壮体魄', color: '#e0486a', max: 4, tag: 'decision',
+    desc: '最大生命 +40 并回复 30%；代价：移速 -5%',
+    previews: (g) => [`生命 ${Math.round(g.s.maxHp)} → ${Math.round(g.s.maxHp + 40)}`],
+    apply: (g) => { g.s.maxHp += 40; g.hp = Math.min(g.s.maxHp, g.hp + g.s.maxHp * 0.3); g.s.speed *= 0.95; },
+  },
+  {
+    id: 'd_vamp', icon: '吸', name: '嗜血果实', color: '#c0306a', max: 3, tag: 'decision',
+    desc: '击杀 15% 几率回 6 点生命；代价：最大生命 -8%',
+    apply: (g) => { g.s.vamp += 1; g.s.maxHp *= 0.92; g.hp = Math.min(g.hp, g.s.maxHp); },
+  },
+  {
+    id: 'd_pierce', icon: '穿', name: '穿透果核', color: '#8a5fc9', max: 3, tag: 'decision',
+    desc: '子弹多穿透 1 个敌人；代价：飞行距离 -15%',
+    apply: (g) => { g.s.pierce += 1; g.s.range *= 0.85; },
+  },
+  // ── stat：填补池子与新手期，占比控制在 40% 以下 ──
+  {
+    id: 's_dmg', icon: '伤', name: '爆汁强化', color: '#e8452c', max: 6, tag: 'stat',
+    desc: '子弹伤害 +26%',
+    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.26)}`],
+    apply: (g) => { g.s.dmg *= 1.26; },
+  },
+  {
+    id: 's_rate', icon: '速', name: '疾风连射', color: '#f0a43a', max: 5, tag: 'stat',
+    desc: '射击间隔 -16%',
+    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval * 0.84).toFixed(2)}s`],
+    apply: (g) => { g.s.interval *= 0.84; },
+  },
+  {
+    id: 's_regen', icon: '愈', name: '光合作用', color: '#7ccf5a', max: 4, tag: 'stat',
+    desc: '每秒回复 0.8 点生命',
+    apply: (g) => { g.s.regen += 0.8; },
+  },
+  {
+    id: 's_nova', icon: '震', name: '大地震击', color: '#b0703a', max: 3, tag: 'stat',
+    desc: '每 6 秒震出一圈冲击波',
+    apply: (g) => { g.s.nova += 1; },
+  },
+  {
+    id: 's_splash', icon: '溅', name: '溅射果汁', color: '#ff7a59', max: 3, tag: 'stat',
+    desc: '命中时爆开，波及周围敌人',
+    apply: (g) => { g.s.splash += 1; },
+  },
 ];
 
 /**
@@ -109,32 +224,32 @@ const UPGRADES: Upgrade[] = [  { id: 'dmg', icon: '伤', name: '爆汁强化', d
  */
 const CONTRACTS: Upgrade[] = [
   {
-    id: 'c_pact', icon: '契', name: '血之契约', color: '#c0304a', max: 3,
+    id: 'c_pact', icon: '契', name: '血之契约', color: '#c0304a', max: 3, tag: 'decision',
     desc: '伤害 +45%', cost: '最大生命 -22%',
     apply: (g) => { g.s.dmg *= 1.45; g.s.maxHp *= 0.78; g.hp = Math.min(g.hp, g.s.maxHp); },
   },
   {
-    id: 'c_glass', icon: '璃', name: '琉璃芯', color: '#4a7be0', max: 3,
+    id: 'c_glass', icon: '璃', name: '琉璃芯', color: '#4a7be0', max: 3, tag: 'decision',
     desc: '射速 +30%', cost: '受到伤害 +12%（累积）',
     apply: (g) => { g.s.interval *= 0.7; g.takenMul *= 1.12; },
   },
   {
-    id: 'c_swift', icon: '疾', name: '疾行缠足', color: '#3f9fd8', max: 3,
+    id: 'c_swift', icon: '疾', name: '疾行缠足', color: '#3f9fd8', max: 3, tag: 'decision',
     desc: '移速 +25%', cost: '射程 -15%',
     apply: (g) => { g.s.speed *= 1.25; g.s.range *= 0.85; },
   },
   {
-    id: 'c_glutton', icon: '贪', name: '贪食之胃', color: '#7ccf5a', max: 3,
+    id: 'c_glutton', icon: '贪', name: '贪食之胃', color: '#7ccf5a', max: 3, tag: 'decision',
     desc: '拾取范围 +80%，经验 +15%', cost: '最大生命 -15%',
     apply: (g) => { g.s.pick *= 1.8; g.xpMul *= 1.15; g.s.maxHp *= 0.85; g.hp = Math.min(g.hp, g.s.maxHp); },
   },
   {
-    id: 'c_berzerk', icon: '狂', name: '狂战之心', color: '#e8452c', max: 3,
+    id: 'c_berzerk', icon: '狂', name: '狂战之心', color: '#e8452c', max: 3, tag: 'decision',
     desc: '伤害 +35%，暴击 +10%', cost: '每 5 秒流失 2 点生命',
     apply: (g) => { g.s.dmg *= 1.35; g.s.crit += 0.1; g.bleed += 1; },
   },
   {
-    id: 'c_lonely', icon: '孤', name: '孤岛誓约', color: '#8a5fc9', max: 2,
+    id: 'c_lonely', icon: '孤', name: '孤岛誓约', color: '#8a5fc9', max: 2, tag: 'decision',
     desc: '射程 +35%', cost: '拾取范围 -40%',
     apply: (g) => { g.s.range *= 1.35; g.s.pick *= 0.6; },
   },
@@ -208,6 +323,9 @@ function loadMeta(): MetaSave {
 type State = 'menu' | 'play' | 'dead' | 'won';
 
 const $ = (id: string) => document.getElementById(id)!;
+
+/** 倍率 → 「×1.25」；卡面用它把成长写成看得见的数 */
+const mlt = (v: number) => '×' + (v >= 10 ? Math.round(v) : v.toFixed(2).replace(/0$/, ''));
 const _w = new THREE.Vector3();
 const _w2 = new THREE.Vector3();
 const _t = new THREE.Vector3();
@@ -309,6 +427,20 @@ export class Game {
   private pickMode: 'level' | 'contract' = 'level';
   /** 契约带来的承伤倍率（宝箱代价），由 CONTRACTS 直接改 */
   takenMul = 1;
+  /** 本局天敌主题：决定怪群构成，也让 counter 卡有明确指向 */
+  theme: ThemeId = 'burn';
+  /** k_shell：对装甲正面的伤害倍率（1 = 原样，0.6 的减伤照吃） */
+  frontMul = 1;
+  /** k_wet：每层浇灭 0.8 秒 */
+  wetPower = 0;
+  /** k_mask：每层毒伤再减半 */
+  mask = 0;
+  /** 燃烧主题：敌人正被浇灭的剩余秒数（有值就按「已灭火」结算伤害） */
+  private wetT2 = new WeakMap<Enemy, number>();
+  /** 已抽到过的主题提示，避免重复播报 */
+  private themeTold = false;
+  /** 本局已经做过几次升级选择（用于「前 3 次必出解法卡」） */
+  private upPicks = 0;
   /** 狂战之心层数：每层每 5 秒流失 2 点生命 */
   bleed = 0;
   private bleedT = 0;
@@ -361,6 +493,7 @@ export class Game {
   private elHpText = $('hpText');
   private elXp = $('xpFill');
   private elLv = $('lvText');
+  private elTheme = $('themeTag');
   private elScore = $('score');
   private elOverlay = $('overlay');
   private elPicker = $('picker');
@@ -600,7 +733,12 @@ export class Game {
   private lastDust = 0;
 
   private get need(): number {
-    return 3 + (this.level - 1) * 2.6;
+    // 曲线：3 / 8 / 19 / 42 …（每级 ×2.2 + 1），到 6 级之后改为平缓线性，
+    // 免得后期一级要几百点经验、选卡彻底断流；前期升得快，中期开始有取舍。
+    let n = 3;
+    for (let i = 1; i < this.level && i < 7; i++) n = n * 2.2 + 1;
+    if (this.level > 7) n += (this.level - 7) * 9;
+    return Math.round(n);
   }
 
   update(dt: number) {
@@ -608,6 +746,7 @@ export class Game {
     this.kick *= Math.exp(-11 * dt);
     this.streakT -= dt;
     if (this.streakT <= 0) this.streak = 0;
+    if (this.state === 'play' && !this.themeTold) this.announceTheme();
     if (this.state === 'play') {
       // 顿帧：命中/击杀瞬间把时间压到极慢，打击感的核心
       let sdt = dt;
@@ -899,6 +1038,15 @@ export class Game {
     this.toast(`已立誓：${def.name} · ${def.desc}｜经线加速、但承伤 +30%`, def.css);
   }
 
+  /** 开局抽一次天敌主题：这一局该怕什么、该先捡哪张卡，都在这里说清楚 */
+  private announceTheme() {
+    this.themeTold = true;
+    const ids: ThemeId[] = ['burn', 'shell', 'rot'];
+    this.theme = ids[Math.floor(Math.random() * ids.length)];
+    const d = THEMES[this.theme];
+    this.toast(d.told, d.css);
+  }
+
   private toast(msg: string, color: string) {
     const el = this.elToast;
     el.textContent = msg;
@@ -1174,6 +1322,8 @@ export class Game {
     else if (t > 60 && r < Math.min(0.22, 0.05 + t / 900)) kind = 'beetle';
     else if (t > 25 && r < 0.35) kind = 'moth';
     if (!boss && !elite && !force && t > 90 && Math.random() < 0.09) kind = 'boar';
+    // 本局主题：基础小怪换成该主题的兵种，天敌要占满视野才谈得上「克制」
+    if (!boss && !force && (kind === 'bug' || kind === THEMES[this.theme].kind)) kind = THEMES[this.theme].kind;
     if (!boss && !elite && !force && kind === 'bug' && t > 40 && Math.random() < 0.12) kind = 'spitter';
 
     const def = KINDS[kind];
@@ -1371,7 +1521,9 @@ export class Game {
       if (dist(q.dir, p.dir) < q.r) inPool = true;
     }
     if (inPool && this.invuln <= 0) {
-      this.hp -= 7 * dt;
+      // 解毒面罩：每层毒伤减半（毒池基础 14/秒，没面罩踩进去就是重伤）
+      const pois = 14 * Math.pow(0.5, this.mask);
+      this.hp -= pois * dt;
       this.poisonT -= dt;
       if (this.poisonT <= 0) {
         this.poisonT = 0.25;
@@ -1431,6 +1583,11 @@ export class Game {
         e.knock *= Math.exp(-8 * dt);
       }
       e.orbCd -= dt;
+      const wt = this.wetT2.get(e);
+      if (wt !== undefined) {
+        if (wt - dt <= 0) this.wetT2.delete(e);
+        else this.wetT2.set(e, wt - dt);
+      }
     }
     // 互相挤开，避免叠成一坨
     for (let i = 0; i < list.length; i++) {
@@ -1649,6 +1806,11 @@ export class Game {
   private damage(e: Enemy, base: number, crit: boolean, mult = 1, back = false) {
     let dmg = base * mult * (crit ? 1.6 : 1);
     if (e.kind === 'boar' && e.state === 3) dmg *= 1.5;
+    // 主题 1：燃烧的飞蛾在燃烧状态下减伤，水囊打中它就把火浇灭
+    if (e.kind === 'moth' && this.wetT2.get(e) === undefined) dmg *= 0.55;
+    // 主题 2：装甲怪正面减伤，碎甲锤专门抵掉这一层；绕后（mult > 1）本来就不吃
+    if (e.kind === 'beetle' && mult <= 0.8) dmg = base * mult * (crit ? 1.6 : 1) * this.frontMul;
+    if (this.wetPower > 0 && e.kind === 'moth') this.wetT2.set(e, this.wetPower * 0.8);
     e.hp -= dmg;
     e.flash = 1;
     e.squash = 1;
@@ -2267,11 +2429,7 @@ export class Game {
         this.pickMode = 'level';
         continue;
       }
-      for (let i = pool.length - 1; i > 0; i--) {
-        const j = Math.floor(Math.random() * (i + 1));
-        [pool[i], pool[j]] = [pool[j], pool[i]];
-      }
-      this.choices = pool.slice(0, Math.min(3, pool.length));
+      this.choices = contract ? this.rollContract(pool) : this.rollLevel(pool);
       this.picking = true;
       this.pickReady = false;
       this.renderPicker();
@@ -2280,11 +2438,63 @@ export class Game {
     this.elPicker.classList.remove('show');
   }
 
+  /** 按权重抽一张并移出池子（同组内不重复） */
+  private draw(pool: Upgrade[], w: (u: Upgrade) => number, out: Upgrade[]) {
+    let total = 0;
+    for (const u of pool) total += w(u);
+    let r = Math.random() * total;
+    for (let i = 0; i < pool.length; i++) {
+      r -= w(pool[i]);
+      if (r <= 0 || i === pool.length - 1) {
+        out.push(pool[i]);
+        pool.splice(i, 1);
+        return;
+      }
+    }
+  }
+
+  /**
+   * 升级三选一：主题解法 ×3、纯数值 ×0.4、取舍 ×1。
+   * 前 3 次升级一定给一张解法卡，让玩家在开局就知道「这局要怎么打」。
+   */
+  private rollLevel(pool: Upgrade[]): Upgrade[] {
+    const out: Upgrade[] = [];
+    const w = (u: Upgrade) => (u.tag === 'counter' ? (u.counter === this.theme ? 3 : 0.15) : u.tag === 'stat' ? 0.4 : 1);
+    const picks = Math.min(3, pool.length);
+    if (this.upPicks < 3) {
+      const counters = pool.filter((u) => u.tag === 'counter' && u.counter === this.theme);
+      if (counters.length) {
+        const c = counters[Math.floor(Math.random() * counters.length)];
+        out.push(c);
+        pool.splice(pool.indexOf(c), 1);
+      }
+    }
+    while (out.length < picks && pool.length) this.draw(pool, w, out);
+    return out;
+  }
+
+  /** 宝箱契约：三条随机，不分权重——每条都带代价，只是取舍不同 */
+  private rollContract(pool: Upgrade[]): Upgrade[] {
+    const out: Upgrade[] = [];
+    while (out.length < Math.min(3, pool.length)) this.draw(pool, () => 1, out);
+    return out;
+  }
+
   private faceHtml(u: Upgrade, real: boolean): string {
     const c = this.counts[u.id] ?? 0;
     const tag = !real ? '· · ·' : c === 0 ? '新获得' : `Lv ${c} → ${c + 1}`;
     const cost = real && u.cost ? `<strong class="pk-cost">代价：${u.cost}</strong>` : '';
-    return `<i style="background:${u.color}">${u.icon}</i><b>${u.name}</b><small>${real ? u.desc : '　'}</small>${cost}<em>${tag}</em>`;
+    // 卡类徽章：让玩家一眼知道这张是「解法 / 取舍 / 成长」
+    const kind = !real ? '' : u.tag === 'counter'
+      ? `<span class="pk-tag counter">解法 · 克${THEMES[u.counter ?? this.theme].name}</span>`
+      : u.tag === 'stat'
+        ? '<span class="pk-tag stat">成长</span>'
+        : '<span class="pk-tag decision">取舍</span>';
+    // 数值预览：把「变强了多少」写成具体的数，而不是形容词
+    const prev = real && u.previews
+      ? u.previews(this).map((p) => `<span class="pk-prev">${p}</span>`).join('')
+      : '';
+    return `<i style="background:${u.color}">${u.icon}</i>${kind}<b>${u.name}</b><small>${real ? u.desc : '　'}</small>${prev}${cost}<em>${tag}</em>`;
   }
 
   /** 三张卡先快速翻动（像老虎机滚动），再依次定格成真正的三个选项 */
@@ -2314,7 +2524,7 @@ export class Game {
         if (now >= lockAt[i]) {
           locked[i] = true;
           face.innerHTML = this.faceHtml(this.choices[i], true);
-          b.className = 'pk lock' + (contract ? ' pact' : '');
+          b.className = 'pk lock' + (contract ? ' pact' : this.choices[i].tag === 'counter' ? ' counter' : '');
           sfx.lock();
         } else {
           all = false;
@@ -2338,12 +2548,22 @@ export class Game {
     const u = this.choices[i];
     if (!u) return;
     this.pickReady = false;
+    const had = this.counts[u.id] ?? 0;
     u.apply(this);
-    this.counts[u.id] = (this.counts[u.id] ?? 0) + 1;
+    this.counts[u.id] = had + 1;
+    if (this.pickMode === 'level') this.upPicks++;
     this.queue.shift();
     if (this.pickMode === 'contract') {
       this.toast(`契约生效：${u.name}｜${u.cost ? '代价 ' + u.cost : ''}`, u.color);
       this.pickMode = 'level';
+    } else if (u.tag === 'counter' && had === 0) {
+      // 第一次拿到解法卡，直接说清楚它改了哪条规则，而不是让玩家自己去猜
+      const say: Record<string, string> = {
+        k_shell: '装甲正面不再减伤，敢正面打了',
+        k_wet: '命中即浇灭：燃烧减伤被抹掉',
+        k_mask: '毒池伤害减半，可以踩进去走了',
+      };
+      this.toast(`解法上线：${say[u.id] ?? u.name}`, u.color);
     }
     this.world(this.p.dir, 2.4, _sp);
     this.fx.burst(_sp, 0xffffff, 14, 8, 0.3, 0.5);
@@ -2408,6 +2628,16 @@ export class Game {
     this.elXp.style.width = (this.xp / this.need) * 100 + '%';
     this.elXp.classList.toggle('hit', this.time - this.xpHitT < 0.12);
     this.elLv.textContent = 'Lv ' + this.level;
+    // 天敌常驻在等级下面：玩家随时能确认这一局该防谁、解法卡是哪张
+    if (this.themeTold) {
+      const td = THEMES[this.theme];
+      const key = td.name;
+      if (this.elTheme.textContent !== `天敌 ${key}`) {
+        this.elTheme.textContent = `天敌 ${key}`;
+        this.elTheme.style.background = td.css;
+        this.elTheme.style.display = 'block';
+      }
+    }
     // 终局倒计时：让玩家知道这一局有终点，而不是无限刷怪
     this.elScore.textContent = this.finale
       ? `${fmt(this.time)}  ·  守夜之夜  ·  击败最后一只 Boss`
