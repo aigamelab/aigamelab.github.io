@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 750" width="1200" height="750" role="img" aria-label="刺客线条：一条斩击线穿过敌人">
+  <defs>
+    <radialGradient id="al-bg" cx="42%" cy="38%" r="85%">
+      <stop offset="0" stop-color="#24121c"/>
+      <stop offset="0.5" stop-color="#120a12"/>
+      <stop offset="1" stop-color="#060409"/>
+    </radialGradient>
+    <linearGradient id="al-line" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff4d6d"/>
+      <stop offset="0.55" stop-color="#ff8a5c"/>
+      <stop offset="1" stop-color="#ffd0a0"/>
+    </linearGradient>
+    <linearGradient id="al-blade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fff6f2"/>
+      <stop offset="1" stop-color="#ffb09a"/>
+    </linearGradient>
+    <radialGradient id="al-glow" cx="50%" cy="50%" r="50%">
+      <stop offset="0" stop-color="#ff4d6d" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#ff4d6d" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="al-blur" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+    <filter id="al-soft" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="750" fill="url(#al-bg)"/>
+
+  <g stroke="#ff4d6d" stroke-opacity="0.05" fill="none">
+    <path d="M0 150h1200M0 300h1200M0 450h1200M0 600h1200"/>
+    <path d="M200 0v750M500 0v750M800 0v750M1100 0v750"/>
+  </g>
+
+  <g fill="#ffffff">
+    <circle cx="120" cy="130" r="2" opacity=".4"/><circle cx="360" cy="90" r="1.5" opacity=".3"/>
+    <circle cx="620" cy="150" r="1.7" opacity=".35"/><circle cx="960" cy="110" r="2" opacity=".4"/>
+    <circle cx="1080" cy="220" r="1.4" opacity=".28"/><circle cx="820" cy="680" r="1.8" opacity=".3"/>
+    <circle cx="180" cy="620" r="1.6" opacity=".3"/><circle cx="500" cy="690" r="1.4" opacity=".25"/>
+  </g>
+
+  <ellipse cx="600" cy="390" rx="480" ry="320" fill="url(#al-glow)" filter="url(#al-blur)" opacity=".5"/>
+
+  <!-- 斩击线（瞬移轨迹） -->
+  <g filter="url(#al-blur)" opacity=".8">
+    <path d="M120 640 L1080 120" stroke="#ff4d6d" stroke-width="22" stroke-linecap="round"/>
+  </g>
+  <path d="M120 640 L1080 120" stroke="url(#al-line)" stroke-width="7" stroke-linecap="round"/>
+  <path d="M120 640 L1080 120" stroke="#ffffff" stroke-width="2" stroke-linecap="round" opacity=".7"/>
+
+  <!-- 沿线的斩击火花 -->
+  <g fill="#fff">
+    <circle cx="300" cy="512" r="3" opacity=".9"/><circle cx="460" cy="400" r="2.4" opacity=".7"/>
+    <circle cx="640" cy="270" r="3.2" opacity=".9"/><circle cx="820" cy="160" r="2.2" opacity=".6"/>
+    <circle cx="970" cy="150" r="2.6" opacity=".7"/>
+  </g>
+
+  <!-- 敌人（被线切开的几何体） -->
+  <g transform="translate(300 512)">
+    <circle cx="0" cy="0" r="34" fill="#1c1524" stroke="#7a5c8a" stroke-width="2.5"/>
+    <path d="M-24 0 L24 0" stroke="#ff4d6d" stroke-width="3"/>
+    <circle cx="-12" cy="-12" r="6" fill="#ff4d6d" opacity=".8"/>
+    <circle cx="12" cy="12" r="6" fill="#ff4d6d" opacity=".8"/>
+  </g>
+
+  <g transform="translate(640 270)">
+    <path d="M0 -40 L32 24 L-32 24 Z" fill="#1c1524" stroke="#7a5c8a" stroke-width="2.5"/>
+    <path d="M-16 32 L16 -16" stroke="#ff8a5c" stroke-width="3"/>
+    <circle cx="-8" cy="-6" r="5" fill="#ff8a5c" opacity=".8"/>
+  </g>
+
+  <g transform="translate(820 160)">
+    <rect x="-30" y="-30" width="60" height="60" rx="8" fill="#1c1524" stroke="#7a5c8a" stroke-width="2.5"/>
+    <path d="M-21 21 L21 -21" stroke="#ff4d6d" stroke-width="3"/>
+    <circle cx="10" cy="-10" r="5" fill="#ffd0a0" opacity=".8"/>
+  </g>
+
+  <!-- 刺客剪影（几何人形） -->
+  <g transform="translate(180 430)">
+    <circle cx="0" cy="-52" r="16" fill="#0d0810" stroke="#ffb09a" stroke-width="2"/>
+    <path d="M0 -34 L0 6 M0 -14 L-22 8 M0 -14 L22 8 M0 6 L-14 42 M0 6 L14 42" fill="none" stroke="#0d0810" stroke-width="12" stroke-linecap="round"/>
+    <path d="M-22 8 L-34 14 M22 8 L38 -6" stroke="url(#al-blade)" stroke-width="4" stroke-linecap="round"/>
+  </g>
+
+  <!-- 底部暗化 -->
+  <path d="M0 600c180-26 300 14 470-6s300 16 470-4 200-4 260 6v154H0z" fill="#050309" opacity=".6"/>
+</svg>

@@ -1,0 +1,15 @@
+{
+  "name": "刺客线条",
+  "subtitle": "ASSASSIN LINES",
+  "description": "双摇杆动作生存。左摇杆走位，右摇杆蓄力瞬移 —— 瞬移划出的那条线会斩断路径上所有敌人，破敌越多无敌越久。熬过一波波敌潮，挑战 11 个精心设计的 Boss。",
+  "tags": ["双摇杆", "瞬移", "生存", "Boss战"],
+  "controls": "左摇杆移动（桌面用鼠标左键拖动），右摇杆按住蓄力、松开瞬移斩敌。瞬移路径上的敌人会被破敌，破敌越多无敌时间越长。",
+  "author": "AI Game Lab",
+  "status": "可玩",
+  "version": "2.0.0",
+  "order": 3,
+  "accent": "#ff4d6d",
+  "cover": "cover.svg",
+  "build": { "kind": "node-script", "script": "build-web.js" },
+  "copy": ["index.html", "dist/bundle.js", "cover.svg", "images", "sound"]
+}
