@@ -31,7 +31,11 @@ module.exports = {
       for (var d = 0; d < diffRects.length; d++) if (inRect(t, diffRects[d])) { selDiff = d; Audio.sfx.hit(); return; }
       if (inRect(t, startBtn)) {
         var diff = CD.DIFFICULTY[selDiff];
-        if (core.state.wallet < diff.cost) { Audio.sfx.hit(); return; }
+        if (core.state.wallet < diff.cost) {
+          Audio.sfx.hit();
+          core.toast('金币不足，还差 ' + (diff.cost - core.state.wallet) + ' · 可先去「每日挑战」免费赚金币');
+          return;
+        }
         core.state.wallet -= diff.cost;
         core.save();
         Audio.unlock();

@@ -41,6 +41,9 @@ var core = {
   isUnlocked: null
 };
 
+// 轻量 toast：按钮"点了没反应"时给出明确反馈（金币不足等）
+var toast = { msg: '', until: 0 };
+
 function load() {
   var d = core.platform.storage.get('wm_state');
   if (d) {
@@ -62,6 +65,9 @@ function load() {
       if (d.weaponLv) state.weaponLv = d.weaponLv;
     } catch (e) {}
   }
+  // 首次进入（无存档）：给新手启动资金，让「搜打撤」能直接开一局普通难度，
+  // 避免钱包 0 时点「出发」因金币不足而静默无反应
+  if (!d) state.wallet = 100;
   if (!state.unlocked || !state.unlocked.characters) state.unlocked = { characters: { allrounder: true } };
   state.unlocked.characters.allrounder = true;
   if (!state.codex) state.codex = { weapons: {}, items: {}, bosses: {}, collectibles: {} };
@@ -87,6 +93,32 @@ function setScene(name, data) {
   fadeT = 0.32; // 触发淡入过渡
 }
 
+function drawToast() {
+  if (!toast.msg || Date.now() >= toast.until) return;
+  var ctx = core.ctx;
+  var w = core.platform.width, h = core.platform.height;
+  ctx.save();
+  ctx.font = 'bold 16px sans-serif';
+  var tw = ctx.measureText(toast.msg).width;
+  var bw = tw + 40, bh = 44;
+  var bx = (w - bw) / 2, by = h - bh - 24;
+  ctx.fillStyle = 'rgba(0,0,0,0.82)';
+  ctx.beginPath();
+  var r = 10;
+  ctx.moveTo(bx + r, by);
+  ctx.arcTo(bx + bw, by, bx + bw, by + bh, r);
+  ctx.arcTo(bx + bw, by + bh, bx, by + bh, r);
+  ctx.arcTo(bx, by + bh, bx, by, r);
+  ctx.arcTo(bx, by, bx + bw, by, r);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#ffb74d';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(toast.msg, w / 2, by + bh / 2);
+  ctx.restore();
+}
+
 function loop(now) {
   var dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
   if (!(dt > 0)) dt = 0.016;
@@ -108,6 +140,7 @@ function loop(now) {
     core.ctx.fillStyle = 'rgba(0,0,0,' + fa + ')';
     core.ctx.fillRect(0, 0, core.platform.width, core.platform.height);
   }
+  drawToast();
   core.platform.raf(loop);
 }
 
@@ -322,5 +355,9 @@ core.upgradeBackpack = upgradeBackpack;
 core.upgradeWeapon = upgradeWeapon;
 core.getReserveSlots = getReserveSlots;
 core.upgradeReserve = upgradeReserve;
+core.toast = function (msg, dur) {
+  toast.msg = msg;
+  toast.until = Date.now() + (dur || 1600);
+};
 
 module.exports = core;
