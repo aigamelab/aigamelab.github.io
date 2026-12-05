@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Planet, PLANET_R } from '../planet/terrain';
-import { blobShadow, toonGrad } from '../game/fx';
+import { blobShadow } from '../game/fx';
 import { PALETTE } from '../palette';
 
 export interface MoveInput {
@@ -70,8 +70,8 @@ export class Player {
   private gun: THREE.Group;
   private gunShotgun: THREE.Group;
   private gunBomb: THREE.Group;
-  /** 腰间小包：颜色跟随当前武器，让俯视背面也能看出装备 */
-  private pouchMat: THREE.MeshToonMaterial;
+  /** 背部小圆珠：颜色跟随当前武器，让俯视背面也能看出装备 */
+  private pouchMat: THREE.MeshLambertMaterial;
   private sprout: THREE.Group;
   private body: THREE.Group;
   private shadow: THREE.Mesh;
@@ -106,10 +106,13 @@ export class Player {
     this.shadow = blobShadow(1.7);
     this.group.add(this.shadow);
 
-    // 「种子精灵」主题：和敌人（虫/甲虫/野猪）一样走低多边形卡通生物路线，
+    // 「种子精灵」主题：和敌人（虫/甲虫/野猪）一样走低多边形平涂路线，
     // 不再是人形猎人——圆润种壳身体 + 嫩芽头饰，配色直接取自星球地形色板，
-    // 看起来像是"长在这颗星球上"而不是外来人类。
-    const toon = (c: number) => new THREE.MeshToonMaterial({ color: c, gradientMap: toonGrad });
+    // 看起来像是"长在这颗星球上"而不是外来人类。材质和几何体的处理手法
+    // 与地形/草木完全同源（MeshLambertMaterial + flatShading，分段数砍到
+    // 能看出棱角），不再用卡通分阶渐变和黑色描边——那是另一套"贴纸手办"语言，
+    // 和没有描边的棱面地貌放在一起会有"图层不对"的割裂感。
+    const toon = (c: number) => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
     const pod = toon(PALETTE.sand);        // 种壳主色
     const podDk = toon(0xc9a463);          // 深色种壳（头部，形成双色分层）
     const root = toon(0x8a6a3c);           // 根尖，土棕
@@ -126,21 +129,14 @@ export class Player {
     const melonDk = toon(0x3f8f3a);
     const wood = toon(PALETTE.wood);
     const metal = toon(0x6a6f86);
-    const ink = new THREE.MeshBasicMaterial({ color: 0x1b1b2a, side: THREE.BackSide });
 
-    // 卡通描边：反向外扩的黑壳，统一手绘感（和怪物同一套手法）
-    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, outline = 0.07) => {
+    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, _outline = 0.07) => {
       const mesh = new THREE.Mesh(geo, m);
       mesh.position.set(x, y, z);
-      if (outline > 0) {
-        const o = new THREE.Mesh(geo, ink);
-        o.scale.setScalar(1 + outline);
-        mesh.add(o);
-      }
       parent.add(mesh);
       return mesh;
     };
-    const sph = (r: number, w = 12, h = 9) => new THREE.SphereGeometry(r, w, h);
+    const sph = (r: number, w = 7, h = 5) => new THREE.SphereGeometry(r, w, h);
 
     const HIP = 1.05;
 
@@ -164,27 +160,19 @@ export class Player {
     // 中间一圈暗色接缝，读出来是一颗会走路的种子
     const tip = add(this.upper, new THREE.ConeGeometry(0.88, 1.2, 10), root, 0, 0.42, 0, 0.06);
     tip.rotation.x = Math.PI;
-    const torso = add(this.upper, sph(1.05, 14, 10), pod, 0, 1.05, 0, 0.07);
+    const torso = add(this.upper, sph(1.05, 8, 6), pod, 0, 1.05, 0, 0.07);
     torso.scale.set(1, 0.9, 1);
     const band = add(this.upper, new THREE.TorusGeometry(0.98, 0.1, 6, 16), podDk, 0, 0.62, 0, 0.05);
     band.rotation.x = Math.PI / 2;
-    // 腰侧小包（挂在背后右侧）+ 一条斜挎带：颜色随武器变，是背面唯一的"装备信号"
+    // 背部一颗随武器变色的小圆珠：既是"装备信号"，也只占一个面块，不堆砌细节
     this.pouchMat = toon(0xe8452c);
-    add(this.upper, new THREE.BoxGeometry(0.62, 0.56, 0.34), this.pouchMat, 0.58, 0.95, 0.92, 0.08);
-    add(this.upper, new THREE.BoxGeometry(0.66, 0.16, 0.38), podDk, 0.58, 1.22, 0.92, 0.05);
-    const strap = add(this.upper, new THREE.TorusGeometry(1.0, 0.075, 5, 16), podDk, 0, 1.05, 0, 0.05);
-    strap.rotation.x = Math.PI / 2;
-    strap.rotation.z = 0.35;
+    add(this.upper, sph(0.32, 7, 5), this.pouchMat, 0, 1.0, 0.92, 0.08);
 
-    // 头：深一档的种壳球，和浅色身体分成上下两段，
-    // 俯视背面时也能靠这块深色 + 后脑小叶认出轮廓，不再是一颗素蛋
+    // 头：深一档的种壳球，和浅色身体分成上下两段
     this.head = new THREE.Group();
     this.head.position.y = 2.3;
     this.upper.add(this.head);
-    add(this.head, sph(1.3, 16, 12), podDk, 0, 0, 0, 0.05);
-    // 后脑的小叶片（背面识别）
-    const backLeaf = add(this.head, new THREE.ConeGeometry(0.3, 0.7, 6), leaf, 0, 0.4, 1.05, 0.08);
-    backLeaf.rotation.x = -0.9;
+    add(this.head, sph(1.3, 9, 7), podDk, 0, 0, 0, 0.05);
 
     // 头顶的嫩芽（种田主题标志）：会随动作摇摆
     this.sprout = new THREE.Group();

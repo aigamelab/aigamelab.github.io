@@ -25,9 +25,9 @@ export interface Enemy {
   group: THREE.Group;
   inner: THREE.Group;
   /** 主体材质（精英怪变色用） */
-  mat: THREE.MeshToonMaterial;
+  mat: THREE.MeshLambertMaterial;
   /** 所有会受击泛白的材质 */
-  mats: THREE.MeshToonMaterial[];
+  mats: THREE.MeshLambertMaterial[];
   wings: THREE.Object3D[];
   /** 会随步伐摆动的腿 */
   legs: THREE.Object3D[];
@@ -63,55 +63,44 @@ export function setGlow(e: Enemy, v: number | 'elite') {
 }
 
 // ─────────────────────────── 造型工具 ───────────────────────────
-const ink = new THREE.MeshBasicMaterial({ color: 0x1b1b2a, side: THREE.BackSide });
+// 怪物和地形/草木统一走「低多边形平涂」风格：MeshLambertMaterial + flatShading，
+// 不再用卡通分阶渐变 + 黑色描边壳——那是另一套「贴纸手办」语言，和没有描边的
+// 棱面地貌放在一起总有种"图层不对"的违和感。几何体也把分段数砍下来，露出棱角，
+// 和树冠（IcosahedronGeometry detail 1）、岩石（detail 0）保持同一套面数级别。
 const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
 const black = new THREE.MeshBasicMaterial({ color: 0x1b1b2a });
-const gIco = new THREE.IcosahedronGeometry(1, 2);
-const gIco1 = new THREE.IcosahedronGeometry(1, 1);
-const gSph = new THREE.SphereGeometry(1, 10, 8);
+const gIco = new THREE.IcosahedronGeometry(1, 1);
+const gIco1 = new THREE.IcosahedronGeometry(1, 0);
+const gSph = new THREE.SphereGeometry(1, 7, 5);
 const gCone = new THREE.ConeGeometry(1, 1, 6);
 const gCyl = new THREE.CylinderGeometry(1, 1, 1, 7);
 const gBox = new THREE.BoxGeometry(1, 1, 1);
 
-/** 卡通分阶着色：亮、中、暗、阴影四档，比平涂有立体感 */
-const toonGrad = (() => {
-  const t = new THREE.DataTexture(new Uint8Array([95, 150, 205, 250]), 4, 1, THREE.RedFormat);
-  t.minFilter = THREE.NearestFilter;
-  t.magFilter = THREE.NearestFilter;
-  t.needsUpdate = true;
-  return t;
-})();
-
 function part(
   parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material,
-  x: number, y: number, z: number, sx: number, sy = sx, sz = sx, outline = 0
+  x: number, y: number, z: number, sx: number, sy = sx, sz = sx, _outline = 0
 ) {
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   m.scale.set(sx, sy, sz);
-  if (outline > 0) {
-    const o = new THREE.Mesh(geo, ink);
-    o.scale.setScalar(1 + outline);
-    m.add(o);
-  }
   parent.add(m);
   return m;
 }
 
 interface Ctx {
   inner: THREE.Group;
-  mats: THREE.MeshToonMaterial[];
+  mats: THREE.MeshLambertMaterial[];
   wings: THREE.Object3D[];
   legs: THREE.Object3D[];
-  toon: (color: number, side?: THREE.Side) => THREE.MeshToonMaterial;
+  toon: (color: number, side?: THREE.Side) => THREE.MeshLambertMaterial;
 }
 
 function makeCtx(inner: THREE.Group): Ctx {
-  const mats: THREE.MeshToonMaterial[] = [];
+  const mats: THREE.MeshLambertMaterial[] = [];
   return {
     inner, mats, wings: [], legs: [],
     toon: (color, side = THREE.FrontSide) => {
-      const m = new THREE.MeshToonMaterial({ color, gradientMap: toonGrad, side });
+      const m = new THREE.MeshLambertMaterial({ color, flatShading: true, side });
       mats.push(m);
       return m;
     },
@@ -149,7 +138,7 @@ function leg(c: Ctx, parent: THREE.Object3D, x: number, y: number, z: number, le
 }
 
 // ─────────────────────────── 各种怪 ───────────────────────────
-function buildBug(c: Ctx, mat: THREE.MeshToonMaterial) {
+function buildBug(c: Ctx, mat: THREE.MeshLambertMaterial) {
   const belly = c.toon(0xd9c2f7);
   const dark = c.toon(0x5a3a94);
   const feet = c.toon(0x3d2a6b);
@@ -176,7 +165,7 @@ function buildBug(c: Ctx, mat: THREE.MeshToonMaterial) {
   part(c.inner, gCone, dark, 0, 1.0, 1.7, 0.22, 0.5, 0.22).rotation.x = Math.PI / 2 + 0.4;
 }
 
-function buildMoth(c: Ctx, mat: THREE.MeshToonMaterial) {
+function buildMoth(c: Ctx, mat: THREE.MeshLambertMaterial) {
   const fluff = c.toon(0xfff0f6);
   const spot = c.toon(0xb43c88);
   part(c.inner, gIco, mat, 0, 1.6, 0.05, 0.72, 0.78, 1.0, 0.08);
@@ -209,7 +198,7 @@ function buildMoth(c: Ctx, mat: THREE.MeshToonMaterial) {
   }
 }
 
-function buildSpitter(c: Ctx, mat: THREE.MeshToonMaterial) {
+function buildSpitter(c: Ctx, mat: THREE.MeshLambertMaterial) {
   const belly = c.toon(0xd6f0a0);
   const wart = c.toon(0x3f8a38);
   const mouthIn = c.toon(0x421d3d);
@@ -244,7 +233,7 @@ function buildSpitter(c: Ctx, mat: THREE.MeshToonMaterial) {
   }
 }
 
-function buildBoar(c: Ctx, mat: THREE.MeshToonMaterial) {
+function buildBoar(c: Ctx, mat: THREE.MeshLambertMaterial) {
   const belly = c.toon(0xe3a38a);
   const mane = c.toon(0x5b2a22);
   const snout = c.toon(0xf0a898);
@@ -274,7 +263,7 @@ function buildBoar(c: Ctx, mat: THREE.MeshToonMaterial) {
   part(c.inner, gSph, mat, 0, 1.55, 2.0, 0.18, 0.18, 0.18, 0.1);
 }
 
-function buildBeetle(c: Ctx, mat: THREE.MeshToonMaterial, boss: boolean) {
+function buildBeetle(c: Ctx, mat: THREE.MeshLambertMaterial, boss: boolean) {
   const shellHi = c.toon(boss ? 0xb77bd8 : 0xf0a060);
   const under = c.toon(boss ? 0x2a1636 : 0x6b3b22);
   const head = c.toon(boss ? 0x3a1c4a : 0x4a2c20);
