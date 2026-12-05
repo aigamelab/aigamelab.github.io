@@ -26,7 +26,10 @@ export class Sky {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    this.halo = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R * 1.2, 48, 32), this.haloMat);
+    // 半径必须留够余量：最高的雪山海拔+山脊叠加能到 ~11 个世界单位，
+    // 之前 PLANET_R*1.2 只多出 0.2*26≈5.2，山尖会戳穿这层光晕球壳，
+    // 看起来就像一层贴地的半透雾和高山穿模。改成固定留白，稳稳包住最高峰。
+    this.halo = new THREE.Mesh(new THREE.SphereGeometry(PLANET_R + 14, 48, 32), this.haloMat);
     this.group.add(this.halo);
   }
 

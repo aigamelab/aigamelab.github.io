@@ -555,6 +555,7 @@ export class Game {
     scene.add(this.spool.mesh);
     const sw = load('homeEarthWeapon') as WeaponId | null;
     if (sw && WEAPONS[sw] && (sw === 'pistol' || (this.meta.lv['w_' + sw] ?? 0) > 0)) this.weapon = sw;
+    p.setWeapon(this.weapon);
 
     this.applyMeta();
     if (sessionStorage.getItem('homeEarthAuto')) {
@@ -726,6 +727,7 @@ export class Game {
     }
     this.weapon = id;
     save('homeEarthWeapon', id);
+    this.p.setWeapon(id);
     sfx.heal();
     this.renderMenu();
   }
