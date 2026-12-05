@@ -205,8 +205,23 @@ export class Planet {
     if (Math.abs(p.y) > 0.93 && h > 0.05) out.lerp(_cb.setHex(PALETTE.snow), smoothstep(0.93, 0.975, Math.abs(p.y)));
   }
 
+  /**
+   * 海水不再是整颗星球外面套的一个完整球壳——那样任何视角擦过地平线，
+   * 这层半透明球面都会和远处的山、树的轮廓叠在一起，看起来像一层贴地的雾。
+   * 这里逐顶点按实际地形高度把陆地部分的水面压到地表以下（海平面仍保持水平），
+   * 水只在真正低于海平面的地方露出来。
+   */
   private buildWater(): THREE.Mesh {
     const geo = new THREE.IcosahedronGeometry(PLANET_R, 14);
+    const pos = geo.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) {
+      _v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
+      const h = this.heightAt(_v);
+      const waterH = h < 0 ? 0 : h - 0.18;
+      const r = PLANET_R + waterH;
+      pos.setXYZ(i, _v.x * r, _v.y * r, _v.z * r);
+    }
+    geo.computeVertexNormals();
     const mat = new THREE.MeshPhongMaterial({
       color: PALETTE.water,
       transparent: true,

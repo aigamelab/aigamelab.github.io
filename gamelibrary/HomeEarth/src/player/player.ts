@@ -208,14 +208,16 @@ export class Player {
       add(this.head, sph(s, 8, 6), hair, x, y, -1.26, 0.05).scale.set(1.15, 0.7, 0.7);
     }
 
-    // 圆顶帽：奶油色，红色帽带，只有前沿一小片帽檐（草帽太大，俯视时把整个人都挡住了）
-    add(this.head, new THREE.SphereGeometry(1.72, 18, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), cream, 0, 0.1, 0.2, 0.04);
-    const band = add(this.head, new THREE.TorusGeometry(1.67, 0.13, 6, 24), scarf, 0, 0.44, 0.2, 0.05);
+    // 圆顶帽：帽顶收小贴合头部，加一圈全方位的帽檐——
+    // 游戏实际摄像机常年在「身后偏上」看角色，之前只在正面留了一小片帽檐，
+    // 从背后/俯视看就是一个没有边缘的光球，现在帽檐整圈都有，哪个角度看都是「一顶帽子」
+    add(this.head, new THREE.CylinderGeometry(1.92, 1.86, 0.12, 20), cream, 0, 0.92, 0.08, 0.05);
+    const band = add(this.head, new THREE.TorusGeometry(1.05, 0.11, 6, 22), scarf, 0, 1.0, 0.08, 0.05);
     band.rotation.x = Math.PI / 2;
-    add(this.head, new THREE.CylinderGeometry(1.7, 1.7, 0.12, 18, 1, false, Math.PI / 2, Math.PI), cream, 0, 0.3, 0.12, 0.06).rotation.x = -0.2;
+    add(this.head, new THREE.SphereGeometry(1.05, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.58), cream, 0, 1.0, 0.08, 0.04);
     // 帽顶的小芽（种田主题的标志）：会随动作摇摆
     this.sprout = new THREE.Group();
-    this.sprout.position.set(0, 1.8, 0.2);
+    this.sprout.position.set(0, 1.95, 0.08);
     add(this.sprout, new THREE.CylinderGeometry(0.07, 0.1, 0.5, 6), leafDk, 0, 0.2, 0, 0.1);
     const l1 = add(this.sprout, sph(0.46, 8, 6), leaf, -0.42, 0.55, 0, 0.1);
     l1.scale.set(1, 0.42, 0.62);
