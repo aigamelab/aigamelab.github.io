@@ -156,15 +156,15 @@ const UPGRADES: Upgrade[] = [
   },
   {
     id: 'd_frenzy', icon: '狂', name: '暴走果核', color: '#e8452c', max: 3, tag: 'decision',
-    desc: '射速 +35%；代价：射程 -18%',
-    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval / 1.35).toFixed(2)}s`],
-    apply: (g) => { g.s.interval /= 1.35; g.s.range *= 0.82; },
+    desc: '射速 +50%；代价：射程 -18%',
+    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval / 1.5).toFixed(2)}s`],
+    apply: (g) => { g.s.interval /= 1.5; g.s.range *= 0.82; },
   },
   {
     id: 'd_heavy', icon: '重', name: '重弹', color: '#b0703a', max: 3, tag: 'decision',
-    desc: '单发伤害 +65%；代价：射速 -22%',
-    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.65)}`],
-    apply: (g) => { g.s.dmg *= 1.65; g.s.interval *= 1.22; },
+    desc: '单发伤害 +85%；代价：射速 -22%',
+    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.85)}`],
+    apply: (g) => { g.s.dmg *= 1.85; g.s.interval *= 1.22; },
   },
   {
     id: 'd_orbit', icon: '环', name: '环绕西瓜', color: '#5fb85a', max: 4, tag: 'decision',
@@ -191,15 +191,15 @@ const UPGRADES: Upgrade[] = [
   // ── stat：填补池子与新手期，占比控制在 40% 以下 ──
   {
     id: 's_dmg', icon: '伤', name: '爆汁强化', color: '#e8452c', max: 6, tag: 'stat',
-    desc: '子弹伤害 +26%',
-    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.26)}`],
-    apply: (g) => { g.s.dmg *= 1.26; },
+    desc: '子弹伤害 +32%',
+    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.32)}`],
+    apply: (g) => { g.s.dmg *= 1.32; },
   },
   {
     id: 's_rate', icon: '速', name: '疾风连射', color: '#f0a43a', max: 5, tag: 'stat',
-    desc: '射击间隔 -16%',
-    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval * 0.84).toFixed(2)}s`],
-    apply: (g) => { g.s.interval *= 0.84; },
+    desc: '射击间隔 -20%',
+    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval * 0.8).toFixed(2)}s`],
+    apply: (g) => { g.s.interval *= 0.8; },
   },
   {
     id: 's_regen', icon: '愈', name: '光合作用', color: '#7ccf5a', max: 4, tag: 'stat',
@@ -389,8 +389,8 @@ export class Game {
 
   /** 带图腾加成的当前伤害 */
   get dmg(): number {
-    // 连击越高伤害越高：每 5 连击 +3%，最多 +30%
-    const cb = 1 + Math.min(0.3, Math.floor(this.combo / 5) * 0.03);
+    // 连击越高伤害越高：每 5 连击 +4%，最多 +40%（2026-12：原 3%/30% 太肉，手感不够）
+    const cb = 1 + Math.min(0.4, Math.floor(this.combo / 5) * 0.04);
     return this.s.dmg * (this.buffs.power > 0 ? 1.5 : 1) * cb;
   }
 
@@ -617,7 +617,7 @@ export class Game {
       this.grazeFlashT = 0.35;
       this.hitStop = Math.max(this.hitStop, 0.03);
       this.shake = Math.max(this.shake, 0.22);
-      this.floatNum(_sp, 0, false, false, '擦身');
+      this.floatNum(_sp, 0, false, '擦身');
       sfx.ready();
     }
   }
@@ -735,12 +735,13 @@ export class Game {
   private lastDust = 0;
 
   private get need(): number {
-    // 曲线：3 / 8 / 19 / 42 …（每级 ×2.2 + 1），到 6 级之后改为平缓线性，
+    // 曲线：4 / 10 / 24 / 55 …（每级 ×2.2 + 1，再整体 ×1.3 放慢），到 6 级之后改为平缓线性，
     // 免得后期一级要几百点经验、选卡彻底断流；前期升得快，中期开始有取舍。
+    // 2026-12：实测原曲线升级节奏偏快（L1→L7 约 140s），整体 ×1.3 拉慢，同时留住早期先快后缓的形状。
     let n = 3;
     for (let i = 1; i < this.level && i < 7; i++) n = n * 2.2 + 1;
     if (this.level > 7) n += (this.level - 7) * 9;
-    return Math.round(n);
+    return Math.round(n * 1.3);
   }
 
   update(dt: number) {
@@ -1734,13 +1735,16 @@ export class Game {
       } else if (b.life > 0) {
         for (const e of this.enemies) {
           if (e.hp <= 0 || b.hit.has(e) || dist(b.dir, e.dir) > e.radius + 1.25) continue;
-          // 背刺判定：子弹方向与敌人面朝（e.tan）的点积。正面命中减伤，背后命中翻倍
-          let back = false;
-          if (b.kind === 0) {
+          // 装甲甲虫专属机制：正面硬壳扛伤，得绕到背后才打满——不是「背刺」加成，
+          // 是它刻意调低的转向速度（见 KINDS.beetle.turn）撑起来的弱点判定，其余怪的索敌是直接朝向玩家的，
+          // 背刺方向判定在它们身上基本测不准，所以不对通用子弹命中做朝向加减伤
+          let mult = 1;
+          if (b.kind === 0 && e.kind === 'beetle') {
             const facing = _t.copy(b.tan).addScaledVector(e.dir, -b.tan.dot(e.dir));
-            if (facing.lengthSq() > 1e-6 && facing.normalize().dot(e.tan) < -0.2) back = true;
+            const fromBack = facing.lengthSq() > 1e-6 && facing.normalize().dot(e.tan) < -0.2;
+            if (!fromBack) mult = 0.6;
           }
-          this.damage(e, b.dmg, b.crit, back ? 2 : 0.6, back);
+          this.damage(e, b.dmg, b.crit, mult);
           b.hit.add(e);
           this.explode(b);
           if (b.pierce-- <= 0) { b.dead = true; break; }
@@ -1801,16 +1805,15 @@ export class Game {
   }
 
   /**
-   * mult：调用方已算好的朝向倍率（背刺 2 / 正面 0.6 / 其它 1）。
+   * mult：调用方已算好的朝向倍率，目前只有装甲甲虫会传非 1 的值（0.6 = 正面硬壳）。
    * 只有直射子弹传它——雷电、陨石、环绕瓜这类范围伤害不该受朝向影响。
-   * back 只负责表现（金色飘字「背刺」+ 更重的顿帧）。
    */
-  private damage(e: Enemy, base: number, crit: boolean, mult = 1, back = false) {
+  private damage(e: Enemy, base: number, crit: boolean, mult = 1) {
     let dmg = base * mult * (crit ? 1.6 : 1);
     if (e.kind === 'boar' && e.state === 3) dmg *= 1.5;
     // 主题 1：燃烧的飞蛾在燃烧状态下减伤，水囊打中它就把火浇灭
     if (e.kind === 'moth' && this.wetT2.get(e) === undefined) dmg *= 0.55;
-    // 主题 2：装甲怪正面减伤，碎甲锤专门抵掉这一层；绕后（mult > 1）本来就不吃
+    // 主题 2：装甲怪正面减伤，碎甲锤专门抵掉这一层
     if (e.kind === 'beetle' && mult <= 0.8) dmg = base * mult * (crit ? 1.6 : 1) * this.frontMul;
     if (this.wetPower > 0 && e.kind === 'moth') this.wetT2.set(e, this.wetPower * 0.8);
     e.hp -= dmg;
@@ -1822,24 +1825,24 @@ export class Game {
     this.maxCombo = Math.max(this.maxCombo, this.combo);
     this.addFury(0.12, dist(e.dir, this.p.dir));
     this.world(e.dir, 1.4 * (e.group.scale.y), _sp);
-    this.fx.burst(_sp, back ? 0xffe9a0 : crit ? 0xffd54a : 0xffffff, back ? 14 : crit ? 12 : 6, back ? 12 : crit ? 11 : 8, back ? 0.34 : crit ? 0.3 : 0.28, 0.4);
+    this.fx.burst(_sp, crit ? 0xffd54a : 0xffffff, crit ? 12 : 6, crit ? 11 : 8, crit ? 0.3 : 0.28, 0.4);
     this.fx.burst(_sp, 0xffffff, 1, 0, crit ? 2.2 : 1.3, 0.09);
-    this.floatNum(_sp, dmg, crit, back);
+    this.floatNum(_sp, dmg, crit);
     sfx.hit(this.combo, crit);
-    // 每一下命中都有一点冻结和镜头抖动；背刺/暴击更重
-    this.shake = Math.max(this.shake, back ? 0.36 : crit ? 0.3 : 0.07);
-    this.hitStop = Math.max(this.hitStop, back ? 0.075 : crit ? 0.06 : 0.016);
-    this.kick = Math.max(this.kick, back ? 0.7 : crit ? 0.55 : 0.14);
+    // 每一下命中都有一点冻结和镜头抖动；暴击更重
+    this.shake = Math.max(this.shake, crit ? 0.3 : 0.07);
+    this.hitStop = Math.max(this.hitStop, crit ? 0.06 : 0.016);
+    this.kick = Math.max(this.kick, crit ? 0.55 : 0.14);
   }
 
   /** 屏幕上的飘字伤害；label 传值时改成一枚标签（如「擦身」），不显示数字 */
-  private floatNum(pos: THREE.Vector3, v: number, crit: boolean, back = false, label?: string) {
+  private floatNum(pos: THREE.Vector3, v: number, crit: boolean, label?: string) {
     if (this.dmgNums > 26) return;
     _w2.copy(pos).project(this.camera);
     if (_w2.z > 1 || Math.abs(_w2.x) > 1.1 || Math.abs(_w2.y) > 1.1) return;
     const el = document.createElement('div');
-    el.className = 'dmg' + (label ? ' graze' : back ? ' back' : crit ? ' crit' : '');
-    el.textContent = label ?? (back ? '背刺 ' : '') + Math.max(1, Math.round(v));
+    el.className = 'dmg' + (label ? ' graze' : crit ? ' crit' : '');
+    el.textContent = label ?? `${Math.max(1, Math.round(v))}`;
     el.style.left = ((_w2.x * 0.5 + 0.5) * window.innerWidth + (Math.random() - 0.5) * 24) + 'px';
     el.style.top = ((-_w2.y * 0.5 + 0.5) * window.innerHeight - 10) + 'px';
     this.elFloat.appendChild(el);
@@ -2411,9 +2414,10 @@ export class Game {
       this.fx.burst(_sp, 0xffe08a, 28, 11, 0.4, 0.9);
       this.fx.ring(_sp, 0xffe08a, 24, 14, 0.3, 0.6);
       sfx.levelup();
-      // 游戏不再暂停：升级时放一圈小震击把贴脸的怪推开，再给半秒喘息
+      // 游戏不再暂停：升级时放一圈震击把贴脸的怪推开，再给半秒喘息
+      // 2026-12：倍率从 1.5 提到 2，让「变强了」在升级这一瞬间就能肉眼看到，不用等下一张卡生效
       this.invuln = Math.max(this.invuln, 0.5);
-      this.shockwave(8, this.dmg * 1.5, 18);
+      this.shockwave(8, this.dmg * 2, 22);
       this.showNext();
     }
   }
@@ -2456,14 +2460,16 @@ export class Game {
   }
 
   /**
-   * 升级三选一：主题解法 ×3、纯数值 ×0.4、取舍 ×1。
-   * 前 3 次升级一定给一张解法卡，让玩家在开局就知道「这局要怎么打」。
+   * 升级三选一：主题解法 ×1.6、纯数值 ×0.55、取舍 ×1。
+   * 前 2 次升级一定给一张解法卡，让玩家在开局就知道「这局要怎么打」；
+   * 2026-12：解法卡权重从 3 降到 1.6、强塞从前 3 级降到前 2 级，
+   * 免得开局好几级的可选项全是解法/防御卡，摸不到真正改手感的伤害/射速卡。
    */
   private rollLevel(pool: Upgrade[]): Upgrade[] {
     const out: Upgrade[] = [];
-    const w = (u: Upgrade) => (u.tag === 'counter' ? (u.counter === this.theme ? 3 : 0.15) : u.tag === 'stat' ? 0.4 : 1);
+    const w = (u: Upgrade) => (u.tag === 'counter' ? (u.counter === this.theme ? 1.6 : 0.15) : u.tag === 'stat' ? 0.55 : 1);
     const picks = Math.min(3, pool.length);
-    if (this.upPicks < 3) {
+    if (this.upPicks < 2) {
       const counters = pool.filter((u) => u.tag === 'counter' && u.counter === this.theme);
       if (counters.length) {
         const c = counters[Math.floor(Math.random() * counters.length)];
