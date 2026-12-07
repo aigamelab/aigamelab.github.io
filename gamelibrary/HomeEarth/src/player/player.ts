@@ -143,112 +143,111 @@ export class Player {
     };
     const sph = (r: number, w = 7, h = 5) => new THREE.SphereGeometry(r, w, h);
 
-    const HIP = 1.05;
+    // 比例改成人形牛仔：抬高髋线、拉长双腿，躯干从近球体改成宽肩收腰的
+    // 梯形圆柱，头部半径明显小于肩宽，种子主题只保留配色和帽顶一颗嫩芽，
+    // 不再用根尖/种壳的轮廓撑起身体——解决"大头土豆"问题的核心是这几处
+    // 比例关系，而不是增删装饰细节。
+    const HIP = 1.5;
 
     const makeLeg = (x: number) => {
       const g = new THREE.Group();
       g.position.set(x, HIP, 0);
-      add(g, new THREE.CylinderGeometry(0.24, 0.28, 0.55, 8), root, 0, -0.28, 0, 0.1);
-      // 牛仔靴：深棕皮革靴筒 + 翻边靴口，脚尖沿用原来的椭球形但换成皮革色
-      add(g, new THREE.CylinderGeometry(0.3, 0.26, 0.3, 8), leatherDk, 0, -0.46, 0, 0.1);
-      const cuff = add(g, new THREE.TorusGeometry(0.3, 0.05, 6, 10), leatherDk, 0, -0.33, 0, 0.08);
+      // 大腿：上窄下更窄一点的锥柱，比旧版拉长近一倍
+      add(g, new THREE.CylinderGeometry(0.22, 0.2, 0.6, 8), root, 0, -0.3, 0, 0.1);
+      // 小腿+牛仔靴筒：从膝线往下渐渐张开成靴口
+      add(g, new THREE.CylinderGeometry(0.2, 0.25, 0.5, 8), leatherDk, 0, -0.85, 0, 0.1);
+      const cuff = add(g, new THREE.TorusGeometry(0.22, 0.045, 6, 10), leatherDk, 0, -0.62, 0, 0.08);
       cuff.rotation.x = Math.PI / 2;
-      const foot = add(g, sph(0.32, 10, 8), leatherDk, 0, -0.58, -0.05, 0.1);
-      foot.scale.set(1, 0.6, 1.25);
+      const foot = add(g, sph(0.26, 10, 8), leatherDk, 0, -1.1, -0.04, 0.1);
+      foot.scale.set(1, 0.55, 1.25);
       // 马刺：靴跟后侧一个小三角，牛仔标志性细节
-      const spur = add(g, new THREE.ConeGeometry(0.1, 0.16, 5), brass, 0, -0.56, 0.24, 0.08);
+      const spur = add(g, new THREE.ConeGeometry(0.09, 0.14, 5), brass, 0, -1.08, 0.2, 0.08);
       spur.rotation.x = Math.PI / 2;
       this.body.add(g);
       return g;
     };
-    this.legL = makeLeg(-0.38);
-    this.legR = makeLeg(0.38);
+    this.legL = makeLeg(-0.26);
+    this.legR = makeLeg(0.26);
 
     this.upper = new THREE.Group();
     this.upper.position.y = HIP;
     this.body.add(this.upper);
 
-    // 种子身体：下半根尖（深色，收窄）+ 上半种壳（浅色，圆润），
-    // 中间一圈暗色接缝，读出来是一颗会走路的种子
-    const tip = add(this.upper, new THREE.ConeGeometry(0.88, 1.2, 10), root, 0, 0.42, 0, 0.06);
-    tip.rotation.x = Math.PI;
-    const torso = add(this.upper, sph(1.05, 8, 6), pod, 0, 1.05, 0, 0.07);
-    torso.scale.set(1, 0.9, 1);
-    const band = add(this.upper, new THREE.TorusGeometry(0.98, 0.1, 6, 16), podDk, 0, 0.62, 0, 0.05);
+    // 躯干：宽肩收腰的梯形圆柱（上大下小），比旧版的近球体多了肩线和腰线，
+    // 不再是一颗蛋形种壳——配色仍沿用种壳沙色，只是形状读成"穿着衬衫的
+    // 躯干"而不是"一颗种子"
+    add(this.upper, new THREE.CylinderGeometry(0.52, 0.32, 1.05, 8), pod, 0, 0.525, 0, 0.07);
+    // 胸线接缝：深色一圈，呼应旧版双色分层
+    const band = add(this.upper, new THREE.TorusGeometry(0.47, 0.06, 6, 16), podDk, 0, 0.8, 0, 0.05);
     band.rotation.x = Math.PI / 2;
-    // 皮带 + 黄铜扣：卡在原有的接缝上，把"种壳身体"读出腰线，呼应牛仔形象
-    const belt = add(this.upper, new THREE.TorusGeometry(1.0, 0.1, 6, 16), leatherDk, 0, 0.3, 0, 0.06);
+    // 皮带 + 黄铜扣：卡在腰线（躯干底部，和腿的接缝处）
+    const belt = add(this.upper, new THREE.TorusGeometry(0.33, 0.07, 6, 16), leatherDk, 0, 0.08, 0, 0.06);
     belt.rotation.x = Math.PI / 2;
-    add(this.upper, new THREE.BoxGeometry(0.22, 0.2, 0.08), brass, 0, 0.3, -1.0, 0.05);
-    // 牛仔肩斗篷：盖肩部到上胸的披肩（锥面），底边半径明显大于躯干同高处的球面半径，
-    // 才能露出一圈斗篷边缘，不然整个锥体会被种壳球体吞掉、完全看不见；
-    // 不往下盖住持枪的手臂
-    add(this.upper, new THREE.ConeGeometry(1.32, 0.85, 10, 1, true), denim, 0, 1.68, 0, 0.1);
+    add(this.upper, new THREE.BoxGeometry(0.18, 0.16, 0.06), brass, 0, 0.08, -0.33, 0.05);
+    // 脖子：窄圆柱过渡躯干和头部，是人形比例里不能少的一节，旧版没有脖子
+    // 直接头接身体，所以头看起来像焊在球体上
+    add(this.upper, new THREE.CylinderGeometry(0.2, 0.24, 0.28, 8), podDk, 0, 1.17, 0, 0.05);
+    // 牛仔肩斗篷：盖肩部的披肩（锥面），底边半径大于躯干肩部半径才能露出边缘
+    add(this.upper, new THREE.ConeGeometry(0.72, 0.55, 10, 1, true), denim, 0, 1.1, 0, 0.1);
     // 背部一颗随武器变色的小圆珠：既是"装备信号"，也只占一个面块，不堆砌细节
     this.pouchMat = toon(0xe8452c);
-    add(this.upper, sph(0.32, 7, 5), this.pouchMat, 0, 1.0, 0.92, 0.08);
-    // 颈间暗红围巾：扁球做围脖主体，一个倒三角做垂下的巾角，卡在头和身体的接缝处；
-    // 这一高度头部球体的半径比躯干大，围巾必须探出头部球面才看得见，
-    // 所以放大球体并把 z 推得更靠外
-    const kerchiefMain = add(this.upper, sph(0.52, 8, 5), kerchief, 0, 1.55, -1.05, 0.08);
-    kerchiefMain.scale.set(1, 0.48, 0.65);
-    const kerchiefTail = add(this.upper, new THREE.ConeGeometry(0.2, 0.42, 4), kerchief, 0, 1.3, -1.28, 0.08);
+    add(this.upper, sph(0.19, 7, 5), this.pouchMat, 0, 0.68, 0.46, 0.08);
+    // 颈间暗红围巾：扁球做围脖主体，一个倒三角做垂下的巾角，卡在脖子和肩线之间
+    const kerchiefMain = add(this.upper, sph(0.28, 8, 5), kerchief, 0, 1.1, -0.5, 0.08);
+    kerchiefMain.scale.set(1, 0.46, 0.62);
+    const kerchiefTail = add(this.upper, new THREE.ConeGeometry(0.16, 0.3, 4), kerchief, 0, 0.95, -0.6, 0.08);
     kerchiefTail.rotation.x = Math.PI;
 
-    // 头：深一档的种壳球，和浅色身体分成上下两段
+    // 头：半径明显小于肩宽，和深色种壳球区分出"头"而不是"复刻躯干的第二颗球"
     this.head = new THREE.Group();
-    this.head.position.y = 2.3;
+    this.head.position.y = 1.4;
     this.upper.add(this.head);
-    add(this.head, sph(1.3, 9, 7), podDk, 0, 0, 0, 0.05);
+    add(this.head, sph(0.5, 9, 7), podDk, 0, 0, 0, 0.05);
 
-    // 牛仔帽：贴着头顶的扁帽檐 + 矮圆顶帽冠 + 帽圈，只盖住头顶一小截，
-    // 露出下面大半个圆头——宽帽檐俯视时是很有辨识度的圆盘轮廓，解决纯圆头
-    // 俯视显得单薄的问题；帽冠做矮圆顶（球体压扁）而不是高筒，避免俯视时
-    // 平涂顶面在光照下读成一个深色洞。配色用 wood（区别于头部 podDk 的
-    // 暖棕色），帽圈借番茄红点缀呼应武器主题。
+    // 牛仔帽：贴着头顶的扁帽檐 + 矮圆顶帽冠 + 帽圈，尺寸随头部等比缩小
     const hat = new THREE.Group();
-    add(hat, new THREE.CylinderGeometry(1.42, 1.42, 0.1, 12), wood, 0, 0.95, 0, 0.08);
-    const crown = add(hat, sph(0.76, 9, 6), wood, 0, 1.12, 0, 0.08);
+    add(hat, new THREE.CylinderGeometry(0.62, 0.62, 0.05, 12), wood, 0, 0.36, 0, 0.08);
+    const crown = add(hat, sph(0.33, 9, 6), wood, 0, 0.43, 0, 0.08);
     crown.scale.set(1, 0.58, 1);
-    const hatband = add(hat, new THREE.TorusGeometry(0.73, 0.065, 6, 14), tomato, 0, 0.98, 0, 0.05);
+    const hatband = add(hat, new THREE.TorusGeometry(0.31, 0.03, 6, 14), tomato, 0, 0.37, 0, 0.05);
     hatband.rotation.x = Math.PI / 2;
     this.head.add(hat);
 
-    // 头顶的嫩芽（种田主题标志）：挪到帽顶冒出来，会随动作摇摆
+    // 种田主题只保留帽顶一颗小嫩芽当装饰，不再是撑起整个头顶的大造型
     this.sprout = new THREE.Group();
-    this.sprout.position.set(0, 1.62, 0.05);
-    add(this.sprout, new THREE.CylinderGeometry(0.07, 0.1, 0.45, 6), leafDk, 0, 0.18, 0, 0.1);
-    const l1 = add(this.sprout, sph(0.42, 8, 6), leaf, -0.38, 0.5, 0, 0.1);
+    this.sprout.position.set(0, 0.56, 0.05);
+    add(this.sprout, new THREE.CylinderGeometry(0.035, 0.05, 0.2, 6), leafDk, 0, 0.1, 0, 0.1);
+    const l1 = add(this.sprout, sph(0.17, 8, 6), leaf, -0.15, 0.24, 0, 0.1);
     l1.scale.set(1, 0.42, 0.62);
     l1.rotation.z = 0.55;
-    const l2 = add(this.sprout, sph(0.42, 8, 6), leaf, 0.38, 0.5, 0, 0.1);
+    const l2 = add(this.sprout, sph(0.17, 8, 6), leaf, 0.15, 0.24, 0, 0.1);
     l2.scale.set(1, 0.42, 0.62);
     l2.rotation.z = -0.55;
     this.head.add(this.sprout);
 
-    // 脸（朝 -z）：大眼睛 + 高光 + 腮红 + 小嘴
+    // 脸（朝 -z）：大眼睛 + 高光 + 腮红 + 小嘴，尺寸随头部等比缩小
     for (const sx of [-1, 1]) {
-      const eye = add(this.head, sph(0.3, 10, 8), dark, sx * 0.56, -0.12, -1.18, 0);
+      const eye = add(this.head, sph(0.12, 10, 8), dark, sx * 0.22, -0.05, -0.46, 0);
       eye.scale.set(0.8, 1.15, 0.5);
-      add(this.head, sph(0.11, 6, 5), white, sx * 0.56 - 0.07, 0.02, -1.33, 0);
-      const cheek = add(this.head, sph(0.23, 8, 6), blush, sx * 0.9, -0.46, -0.96, 0);
+      add(this.head, sph(0.045, 6, 5), white, sx * 0.22 - 0.03, 0.01, -0.51, 0);
+      const cheek = add(this.head, sph(0.09, 8, 6), blush, sx * 0.35, -0.18, -0.37, 0);
       cheek.scale.set(1, 0.6, 0.4);
     }
-    const mouth = add(this.head, new THREE.TorusGeometry(0.15, 0.035, 5, 10, Math.PI), dark, 0, -0.56, -1.22, 0);
+    const mouth = add(this.head, new THREE.TorusGeometry(0.06, 0.014, 5, 10, Math.PI), dark, 0, -0.22, -0.47, 0);
     mouth.rotation.z = Math.PI;
 
-    // 手臂：极简短肢，末端一个嫩绿小手，不做衣袖——握持武器时更干净不穿模
+    // 手臂：肩部跟着新肩宽外移，手掌从嫩绿改成深棕皮手套色，去掉"植物手"的突兀感
     const makeArm = (x: number) => {
       const g = new THREE.Group();
-      g.position.set(x, 1.1, 0);
-      add(g, sph(0.3, 8, 6), pod, 0, 0, 0, 0.1);
-      add(g, new THREE.CylinderGeometry(0.22, 0.26, 0.7, 8), pod, 0, -0.35, 0, 0.1);
-      add(g, sph(0.28, 8, 6), leaf, 0, -0.72, 0, 0.12);
+      g.position.set(x, 1.0, 0);
+      add(g, sph(0.24, 8, 6), pod, 0, 0, 0, 0.1);
+      add(g, new THREE.CylinderGeometry(0.19, 0.22, 0.8, 8), pod, 0, -0.4, 0, 0.1);
+      add(g, sph(0.22, 8, 6), leatherDk, 0, -0.82, 0, 0.12);
       this.upper.add(g);
       return g;
     };
-    this.armL = makeArm(-0.95);
-    this.armR = makeArm(0.95);
+    this.armL = makeArm(-0.56);
+    this.armR = makeArm(0.56);
 
     const GUN_POS: [number, number, number] = [0.5, 0.85, -0.85];
 
