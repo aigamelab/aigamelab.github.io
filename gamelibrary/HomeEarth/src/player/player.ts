@@ -118,9 +118,6 @@ export class Player {
     const root = toon(0x8a6a3c);           // 根尖，土棕
     const leaf = toon(PALETTE.grass);
     const leafDk = toon(PALETTE.grassDark);
-    const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
-    const dark = new THREE.MeshBasicMaterial({ color: 0x1b1b2a });
-    const blush = new THREE.MeshBasicMaterial({ color: 0xff8f8f });
     const tomato = toon(0xe8452c);
     const pumpkin = toon(0xf0a43a);
     const pumpkinDk = toon(0xc27a1e);
@@ -225,29 +222,23 @@ export class Player {
     l2.rotation.z = -0.55;
     this.head.add(this.sprout);
 
-    // 脸（朝 -z）：大眼睛 + 高光 + 腮红 + 小嘴，尺寸随头部等比缩小
-    for (const sx of [-1, 1]) {
-      const eye = add(this.head, sph(0.12, 10, 8), dark, sx * 0.22, -0.05, -0.46, 0);
-      eye.scale.set(0.8, 1.15, 0.5);
-      add(this.head, sph(0.045, 6, 5), white, sx * 0.22 - 0.03, 0.01, -0.51, 0);
-      const cheek = add(this.head, sph(0.09, 8, 6), blush, sx * 0.35, -0.18, -0.37, 0);
-      cheek.scale.set(1, 0.6, 0.4);
-    }
-    const mouth = add(this.head, new THREE.TorusGeometry(0.06, 0.014, 5, 10, Math.PI), dark, 0, -0.22, -0.47, 0);
-    mouth.rotation.z = Math.PI;
+    // 去掉五官：宽帽檐压低投下的阴影本来就会盖住大半张脸，卡通大眼腮红和
+    // 牛仔主题冲突太明显，干脆不做眼睛嘴巴，让帽子下面是一张干净的脸
+    // （和"神秘剪影牛仔"的处理方式一致，比硬凑五官更耐看）
 
-    // 手臂：肩部跟着新肩宽外移，手掌从嫩绿改成深棕皮手套色，去掉"植物手"的突兀感
+    // 手臂：肩点比躯干肩宽略靠外，留出手臂摆动的空间，避免贴着身体显得挤成一团；
+    // 手掌从嫩绿改成深棕皮手套色，去掉"植物手"的突兀感
     const makeArm = (x: number) => {
       const g = new THREE.Group();
       g.position.set(x, 1.0, 0);
-      add(g, sph(0.24, 8, 6), pod, 0, 0, 0, 0.1);
-      add(g, new THREE.CylinderGeometry(0.19, 0.22, 0.8, 8), pod, 0, -0.4, 0, 0.1);
-      add(g, sph(0.22, 8, 6), leatherDk, 0, -0.82, 0, 0.12);
+      add(g, sph(0.22, 8, 6), pod, 0, 0, 0, 0.1);
+      add(g, new THREE.CylinderGeometry(0.17, 0.2, 0.72, 8), pod, 0, -0.36, 0, 0.1);
+      add(g, sph(0.2, 8, 6), leatherDk, 0, -0.74, 0, 0.12);
       this.upper.add(g);
       return g;
     };
-    this.armL = makeArm(-0.56);
-    this.armR = makeArm(0.56);
+    this.armL = makeArm(-0.72);
+    this.armR = makeArm(0.72);
 
     const GUN_POS: [number, number, number] = [0.5, 0.85, -0.85];
 
@@ -464,9 +455,9 @@ export class Player {
     this.gunBomb.position.z = this.gun.position.z;
     this.gunBomb.rotation.x = this.gun.rotation.x;
     this.armR.rotation.x = 1.3 - this.recoil * 0.3;
-    this.armR.rotation.z = -0.42;
+    this.armR.rotation.z = -0.3;
     this.armL.rotation.x = 1.15 - this.recoil * 0.25;
-    this.armL.rotation.z = 0.7;
+    this.armL.rotation.z = 0.5;
   }
 
   syncTransform() {
