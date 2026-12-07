@@ -26,6 +26,16 @@ export const PLANET_R = 52;
 const RIVER_DEPTH = 0.85;
 const RIVER_WIDTH = 0.075; // 弧度
 
+// 森林/石堆聚集度场：频率越低，簇越大越少；PLACE 决定「这里长不长」，
+// CORE 决定「长到多密时这片地方整体挡人」。buildProps 摆东西和 Planet.blockedAt
+// 碰撞判定查的是同一个场，保证「看起来是密林/石堆的地方才真的走不进去」。
+const FOREST_FREQ = 1.3;
+const FOREST_PLACE_T = 0.58;
+const FOREST_CORE_T = 0.74;
+const ROCK_FREQ = 1.15;
+const ROCK_PLACE_T = 0.56;
+const ROCK_CORE_T = 0.72;
+
 const _v = new THREE.Vector3();
 const _q = new THREE.Vector3();
 const _e1 = new THREE.Vector3();
@@ -49,6 +59,15 @@ export function baseElevation(d: THREE.Vector3, seed: number): number {
   const mountain = Math.pow(ridge, 2.6) * 5.2 * smoothstep(0.48, 0.74, continent);
   const rolling = (fbm(x * 3.0, y * 3.0, z * 3.0, seed + 77, 2) - 0.5) * 0.55;
   return cont + mountain + rolling;
+}
+
+/** 森林聚集度场：和 buildProps 摆树用同一个场，数值越高表示这片越该是密林核心 */
+export function forestField(d: THREE.Vector3, seed: number): number {
+  return fbm(d.x * FOREST_FREQ, d.y * FOREST_FREQ, d.z * FOREST_FREQ, seed + 9, 2);
+}
+/** 石堆聚集度场，含义同上 */
+export function rockField(d: THREE.Vector3, seed: number): number {
+  return fbm(d.x * ROCK_FREQ, d.y * ROCK_FREQ, d.z * ROCK_FREQ, seed + 45, 2);
 }
 
 interface RiverSeg {
@@ -101,6 +120,8 @@ function traceRiver(seed: number, rand: () => number): THREE.Vector3[] | null {
 export class Planet {
   readonly group = new THREE.Group();
   readonly seed: number;
+  /** 下一颗星球的轻量差异化：地表整体色相偏移（度），0 = 默认配色 */
+  readonly tintDeg: number;
   readonly mesh: THREE.Mesh;
   readonly water: THREE.Mesh;
   /** 最近一次 heightAt 采样点的河道强度 0..1（>0.3 视为在水里） */
@@ -108,8 +129,9 @@ export class Planet {
   private segs: RiverSeg[] = [];
   private riverPaths: THREE.Vector3[][] = [];
 
-  constructor(seed = 7) {
+  constructor(seed = 7, tintDeg = 0) {
     this.seed = seed;
+    this.tintDeg = tintDeg;
     this.buildRivers();
     this.mesh = this.buildTerrain();
     this.water = this.buildWater();
@@ -139,6 +161,17 @@ export class Planet {
 
   surfacePoint(d: THREE.Vector3, out = new THREE.Vector3()): THREE.Vector3 {
     return out.copy(d).multiplyScalar(PLANET_R + this.heightAt(d));
+  }
+
+  /**
+   * 树丛/石堆聚集到足够密的核心地带整体不可通过——和深水一样挡住玩家，不做
+   * 逐棵树干的精确碰撞（球面上代价高也没必要），只挡「看起来确实是密林/石堆」的区域。
+   */
+  blockedAt(d: THREE.Vector3): boolean {
+    const h = this.heightAt(d);
+    if (h > 0.9 && h < 5.0 && forestField(d, this.seed) > FOREST_CORE_T) return true;
+    if (h > 0.6 && h < 9.0 && rockField(d, this.seed) > ROCK_CORE_T) return true;
+    return false;
   }
 
   private buildRivers() {
@@ -205,6 +238,8 @@ export class Planet {
     out.multiplyScalar(0.93 + tone * 0.14);
     // 极地积雪
     if (Math.abs(p.y) > 0.93 && h > 0.05) out.lerp(_cb.setHex(PALETTE.snow), smoothstep(0.93, 0.975, Math.abs(p.y)));
+    // 下一颗星球的轻量差异化：整体色相轻轻转一下，一眼就能看出不是同一颗星球
+    if (this.tintDeg !== 0) out.offsetHSL(this.tintDeg / 360, 0, 0);
   }
 
   /**
@@ -213,6 +248,13 @@ export class Planet {
    * 这里逐顶点按实际地形高度把陆地部分的水面压到地表以下（海平面仍保持水平），
    * 水只在真正低于海平面的地方露出来。
    */
+  /** 下一颗星球的轻量差异化：按 tintDeg 把调色板里的颜色整体转一下色相 */
+  private tinted(hex: number): THREE.Color {
+    const c = new THREE.Color(hex);
+    if (this.tintDeg !== 0) c.offsetHSL(this.tintDeg / 360, 0, 0);
+    return c;
+  }
+
   private buildWater(): THREE.Mesh {
     const geo = new THREE.IcosahedronGeometry(PLANET_R, 14);
     const pos = geo.attributes.position as THREE.BufferAttribute;
@@ -225,7 +267,7 @@ export class Planet {
     }
     geo.computeVertexNormals();
     const mat = new THREE.MeshPhongMaterial({
-      color: PALETTE.water,
+      color: this.tinted(PALETTE.water),
       transparent: true,
       opacity: 0.88,
       shininess: 80,
@@ -240,7 +282,7 @@ export class Planet {
   private buildRivers3D(): THREE.Group {
     const g = new THREE.Group();
     const mat = new THREE.MeshPhongMaterial({
-      color: PALETTE.waterShallow,
+      color: this.tinted(PALETTE.waterShallow),
       shininess: 90,
       specular: 0xcdeeff,
       flatShading: true,
@@ -299,26 +341,26 @@ export class Planet {
     const quat = new THREE.Quaternion();
     const d = new THREE.Vector3();
     const placed: THREE.Vector3[] = [];
-    const MIN_COS = Math.cos(2.6 / PLANET_R); // 树与树之间至少隔 2.6 个单位
+    const MIN_COS = Math.cos(1.6 / PLANET_R); // 簇内树与树之间只隔 1.6 个单位，站得更挤才像一片林子
 
     let tries = 0;
-    // 半径翻倍后表面积×4，摆件目标数量同步×4，才不会显得空；间距常量 MIN_COS 已经是
-    // PLANET_R 相对值，不用改；tries 上限也同步放大，免得采样不够就提前退出循环。
-    while (trunkPos.length < 600 && tries < 160000) {
+    // 树改成「更大、更少、更聚堆」：森林场频率比以前低（簇更大），只在场值较高的
+    // 核心区域长树，边缘很快过渡到空地，而不是均匀稀疏地撒满整颗星球；核心密度够高
+    // 的地方同时是 Planet.blockedAt() 的挡人判定依据，整片密林直接走不进去。
+    while (trunkPos.length < 420 && tries < 220000) {
       tries++;
       randomDirInto(d, rand);
       const h = this.heightAt(d);
       if (h < 0.9 || h > 5.0) continue;
-      // 只在「森林带」里长树，其余留成空地，形成一片片树林而不是满地撒
-      const forest = fbm(d.x * 2.6, d.y * 2.6, d.z * 2.6, this.seed + 9, 2);
-      if (forest < 0.5 || rand() > (forest - 0.45) * 5) continue;
+      const forest = forestField(d, this.seed);
+      if (forest < FOREST_PLACE_T || rand() > (forest - FOREST_PLACE_T) * 7) continue;
       let ok = true;
       for (const q of placed) if (q.dot(d) > MIN_COS) { ok = false; break; }
       if (!ok) continue;
       placed.push(d.clone());
 
       quat.setFromUnitVectors(_up, d);
-      const s = 0.85 + rand() * 0.5;
+      const s = 1.05 + rand() * 0.75;
       const pine = h > 3.4 || rand() < 0.35;
       dummy.position.copy(d).multiplyScalar(PLANET_R + h - 0.15);
       dummy.quaternion.copy(quat);
@@ -327,19 +369,23 @@ export class Planet {
       dummy.updateMatrix();
       trunkPos.push(dummy.matrix.clone());
       const hue = 0.9 + rand() * 0.25;
-      const c = new THREE.Color(pine ? PALETTE.forest : PALETTE.grassDark).multiplyScalar(hue);
+      const c = this.tinted(pine ? PALETTE.forest : PALETTE.grassDark).multiplyScalar(hue);
       (pine ? pinePos : roundPos).push(dummy.matrix.clone());
       (pine ? pineCol : roundCol).push(c.r, c.g, c.b);
     }
 
     tries = 0;
-    while (rockPos.length < 360 && tries < 80000) {
+    // 石头也按低频噪声场聚堆，而不是均匀撒满一地碎石；核心密度够高的石堆同样是
+    // Planet.blockedAt() 的挡人判定依据，看起来是乱石堆的地方走不进去。
+    while (rockPos.length < 220 && tries < 90000) {
       tries++;
       randomDirInto(d, rand);
       const h = this.heightAt(d);
       if (h < 0.6 || h > 9) continue;
+      const rocky = rockField(d, this.seed);
+      if (rocky < ROCK_PLACE_T || rand() > (rocky - ROCK_PLACE_T) * 7) continue;
       quat.setFromUnitVectors(_up, d);
-      const s = 0.5 + rand() * 1.1;
+      const s = 0.75 + rand() * 1.5;
       dummy.position.copy(d).multiplyScalar(PLANET_R + h + 0.2 * s);
       dummy.quaternion.copy(quat);
       dummy.rotation.z += rand() * 0.6;
@@ -351,7 +397,7 @@ export class Planet {
     // 树干：底部在地面，高 1.6，清晰可见
     const trunk = new THREE.CylinderGeometry(0.2, 0.3, 1.6, 6);
     trunk.translate(0, 0.8, 0);
-    g.add(instanced(trunk, PALETTE.wood, trunkPos, undefined, 0.03));
+    g.add(instanced(trunk, this.tinted(PALETTE.wood).getHex(), trunkPos, undefined, 0.03));
 
     // 圆冠树：悬在树干上方的低多边形圆球
     const round = new THREE.IcosahedronGeometry(1.25, 1);
@@ -367,7 +413,7 @@ export class Planet {
     const pineGeo = mergeGeometries([c1, c2])!;
     g.add(instanced(pineGeo, 0xffffff, pinePos, pineCol, 0.03));
 
-    g.add(instanced(new THREE.IcosahedronGeometry(0.9, 0), PALETTE.rock, rockPos));
+    g.add(instanced(new THREE.IcosahedronGeometry(0.9, 0), this.tinted(PALETTE.rock).getHex(), rockPos));
 
     // 草丛：三片细长叶子，按草地色深浅随机，铺满草地增加层次
     const blade = (rot: number, lean: number) => {

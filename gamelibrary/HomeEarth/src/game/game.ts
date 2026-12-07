@@ -17,8 +17,16 @@ const R = PLANET_R;
 // 2026-12：星球半径翻倍（26→52），子弹飞行速度同步翻倍，保持「子弹实际能飞多远」
 // 和锁定射程（下方 best 的 15/24/26→30/48/52）的比例不变。
 const BULLET_SPEED = 92;
-/** 终局：多少秒进入守夜之夜（刷出最后一只 Boss） */
-const FINALE_AT = 300;
+/** 四季：每季多少秒，4 季撑完一整年（春夏秋冬）才会解锁终局 Boss */
+export const SEASON_LEN = 95;
+export const SEASON_NAMES = ['春', '夏', '秋', '冬'] as const;
+/** 怪物的季节性配色：复用夜晚变暗同一条 baseColor 调色管线，轻度叠一层季节色相 */
+const SEASON_MOB_TINT = [
+  new THREE.Color(0x8fe07a),
+  new THREE.Color(0xffcf6a),
+  new THREE.Color(0xe0803a),
+  new THREE.Color(0x9fc6f0),
+];
 /**
  * 冲刺的「擦身闪避」：冲刺本身不再白送无敌，只有从威胁身边擦过去才兑换成 i-frame。
  * 距离是世界单位；安心冲（不贴怪）仍然位移快，但换不到无敌。
@@ -461,6 +469,14 @@ export class Game {
   private spool: InstPool;
   private nextBoss = 180;
   private bossN = 0;
+  /** 已完整撑过的季节数 0..4；集满 4（一整年）才会解锁终局 Boss */
+  private seasonIdx = 0;
+  /** 四季徽章：按春夏秋冬顺序点亮，单局内收集，死亡/重开就清零 */
+  badges: boolean[] = [false, false, false, false];
+  /** 当前所在季节 0..3，供天气/光照/HUD 读取 */
+  get season(): number {
+    return Math.min(3, this.seasonIdx);
+  }
   /** 终局：守夜之夜是否已开始 / 那只必须打倒的 Boss */
   private finale = false;
   private finaleBoss: Enemy | null = null;
@@ -497,6 +513,7 @@ export class Game {
   private elLv = $('lvText');
   private elTheme = $('themeTag');
   private elScore = $('score');
+  private elSeasonWheel = [$('sw0'), $('sw1'), $('sw2'), $('sw3')];
   private elOverlay = $('overlay');
   private elPicker = $('picker');
   private elPanel = $('panel');
@@ -510,7 +527,8 @@ export class Game {
     private planet: Planet,
     private p: Player,
     private camera: THREE.PerspectiveCamera,
-    private weather: Weather
+    private weather: Weather,
+    private planetLv: number = 0
   ) {
     this.bpool = new InstPool(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 600);
     this.gpool = new InstPool(crystalGeometry(), new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true }), 320);
@@ -645,19 +663,20 @@ export class Game {
     const lv = this.meta.lv;
     const best = Number(load('homeEarthBest') ?? 0);
     const dead = this.state === 'dead' || this.state === 'won';
+    const planetTag = this.planetLv > 0 ? ` · 第 ${this.planetLv + 1} 颗星球` : '';
     let head: string;
     if (this.state === 'won') {
       head =
-        `<h2>守夜成功！</h2><div class="sub">天亮了，家园守住了 · 用时 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level}` +
+        `<h2>守夜成功！</h2><div class="sub">天亮了，家园守住了 · 用时 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level}${planetTag}` +
         (this.bossKills ? ` · 击败 Boss ×${this.bossKills}` : '') +
         `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b>（守夜加成） · 最佳 ${fmt(best)}</div>`;
     } else if (dead) {
       head =
-        `<h2>倒下了…</h2><div class="sub">存活 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level} · 最高连击 ${this.maxCombo}` +
+        `<h2>倒下了…</h2><div class="sub">存活 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level} · 最高连击 ${this.maxCombo} · 四季徽章 ${this.badges.filter(Boolean).length}/4${planetTag}` +
         (this.bossKills ? ` · 击败 Boss ×${this.bossKills}` : '') +
         `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b> · 最佳 ${fmt(best)}</div>`;
     } else {
-      head = `<h2>小小家园</h2><div class="sub">一颗小星球，一把果实枪。活到守夜，打败最后那只 Boss。</div>`;
+      head = `<h2>小小家园</h2><div class="sub">一颗小星球，一把果实枪。撑过春夏秋冬集满四季徽章，解锁终局 Boss，打败它守住家园。${planetTag ? '（当前' + planetTag.slice(2) + '）' : ''}</div>`;
     }
     const cards = META.map((m) => {
       const c = lv[m.id] ?? 0;
@@ -682,7 +701,8 @@ export class Game {
       `<div class="dust">✦ 星尘 ${this.meta.dust}</div>` +
       `<div class="sub" style="margin:4px 0 8px">选择武器</div><div class="cards">${wcards}</div>` +
       `<div class="sub" style="margin:12px 0 8px">永久强化</div><div class="cards">${cards}</div>` +
-      `<button class="card again" id="go"><b>${dead ? '再来一局' : '开始冒险'}</b></button>`;
+      `<button class="card again" id="go"><b>${dead ? '再来一局' : '开始冒险'}</b></button>` +
+      (this.state === 'won' ? `<button class="card again" id="nextPlanet"><b>前往下一星球 →</b></button>` : '');
     this.elPanel.querySelectorAll<HTMLButtonElement>('.card.meta').forEach((b) =>
       b.addEventListener('click', () => this.buyMeta(b.dataset.id!))
     );
@@ -698,6 +718,26 @@ export class Game {
         this.elOverlay.classList.remove('show');
       }
     });
+    if (this.state === 'won') {
+      $('nextPlanet').addEventListener('click', () => {
+        // 新种子 + 新色相 + 难度等级 +1：守夜成功后换一颗星球重开，带一点轻量视觉/难度差异化
+        const seed = Math.floor(Math.random() * 1e9);
+        const tintDeg = Math.floor(Math.random() * 360);
+        const lv = this.planetLv + 1;
+        sessionStorage.setItem('homeEarthNextSeed', String(seed));
+        sessionStorage.setItem('homeEarthNextTint', String(tintDeg));
+        sessionStorage.setItem('homeEarthPlanetLv', String(lv));
+        sessionStorage.setItem('homeEarthAuto', '1');
+        // 过场：白光汇聚炸开盖住整屏，掩护身后 reload 重建场景，再刷新
+        this.elOverlay.classList.remove('show');
+        const warp = $('warp');
+        warp.classList.remove('on');
+        void warp.offsetWidth;
+        warp.classList.add('on');
+        sfx.levelup();
+        setTimeout(() => location.reload(), 850);
+      });
+    }
     this.elOverlay.classList.add('show');
   }
 
@@ -1236,8 +1276,10 @@ export class Game {
     const t = this.time;
     const zoneOn = this.totems.some((x) => x.kind === 'zone');
     const warm = Math.min(1, t / 40);
-    const rate = (0.5 + t / 95) * (0.5 + 0.5 * warm) * (zoneOn ? 1.7 : 1);
-    const cap = Math.min(38, 12 + t / 7) + (zoneOn ? 12 : 0);
+    // 下一星球的轻量难度差异化：每级 +12% 刷怪节奏、+2 同屏上限
+    const diffMul = 1 + this.planetLv * 0.12;
+    const rate = (0.5 + t / 95) * (0.5 + 0.5 * warm) * (zoneOn ? 1.7 : 1) * diffMul;
+    const cap = Math.min(38, 12 + t / 7) + (zoneOn ? 12 : 0) + this.planetLv * 2;
     this.eventCd -= dt;
     if (this.eventCd <= 0 && !this.boss) {
       this.eventCd = 70;
@@ -1271,8 +1313,18 @@ export class Game {
       sfx.boss();
       this.toast('Boss 来袭！ 小心它的冲锋', '#a02a6a');
     }
-    // 终局：守夜之夜。300 秒后刷出最后一只 Boss，打倒它就赢下这一局
-    if (!this.finale && t >= FINALE_AT) {
+    // 四季徽章：完整撑过一季（还活着）就点亮对应徽章；集满 4 个才解锁终局 Boss
+    const crossed = Math.min(4, Math.floor(t / SEASON_LEN));
+    if (crossed > this.seasonIdx) {
+      for (let s = this.seasonIdx; s < crossed; s++) {
+        this.badges[s] = true;
+        this.toast(`${SEASON_NAMES[s]}季徽章 · 获得`, '#4aa8ff');
+      }
+      this.seasonIdx = crossed;
+      sfx.levelup();
+    }
+    // 终局：守夜之夜。集满四季徽章才会刷出最后一只 Boss，打倒它就赢下这一局
+    if (!this.finale && this.badges.every(Boolean)) {
       this.finale = true;
       // 上一只 Boss 清场：同时在场会同时冲锋，也分不清该打谁。
       // 直接移除而不是让它 hp=0 走击杀结算，否则会白送一次 Boss 宝箱和结算星尘
@@ -1333,12 +1385,12 @@ export class Game {
 
     const def = KINDS[kind];
     const b = buildEnemy(kind);
-    const hpMul = boss ? 1 + this.bossN * 0.7 : (1 + t / 240) * (elite ? 5 : 1);
+    const hpMul = (boss ? 1 + this.bossN * 0.7 : (1 + t / 240) * (elite ? 5 : 1)) * (1 + this.planetLv * 0.1);
     const hp = def.hp * hpMul;
     const e: Enemy = {
       kind, dir: new THREE.Vector3(), tan: new THREE.Vector3(), hp, maxHp: hp,
       speed: def.speed * (0.9 + Math.random() * 0.2) * (1 + Math.min(0.35, t / 500)) * (elite ? 0.85 : 1),
-      radius: def.radius * (elite ? 1.5 : 1), dmg: def.dmg * (1 + t / 520) * (elite ? 1.4 : 1), xp: def.xp * (elite ? 8 : 1),
+      radius: def.radius * (elite ? 1.5 : 1), dmg: def.dmg * (1 + t / 520) * (elite ? 1.4 : 1) * (1 + this.planetLv * 0.08), xp: def.xp * (elite ? 8 : 1),
       ...b, flash: 0, knock: 0, phase: Math.random() * 6, orbCd: 0, elite, squash: 0,
       cd: boss ? 3 : 1.5 + Math.random() * 2, state: 0, st: 0, gh: 1, wet: false,
       baseColor: def.color, lit: 1, turn: def.turn,
@@ -1378,7 +1430,9 @@ export class Game {
         e.dir.copy(this.p.dir);
         rotateAlong(e.dir, e.tan, rad ?? 0.62 + Math.random() * 0.18);
         if (this.planet.heightAt(e.dir) <= -0.3) continue;
-        if (pass === 0 && e.dir.dot(this.sun) > 0.35) continue;
+        // 这个暗面限制只该管 darkOnly 的常规刷怪；Boss/精英/脚本事件走的是非 darkOnly 单 pass，
+        // 不加 darkOnly 判断会把它们也锁进暗面——玩家白天站着时终局 Boss 永远落不了地。
+        if (pass === 0 && darkOnly && e.dir.dot(this.sun) > 0.35) continue;
         return true;
       }
       // 指定的角度/半径找不到合法的暗面落点时，退化为自由方向再试
@@ -1621,7 +1675,8 @@ export class Game {
     // 背光面变暗：暗面爬来的怪在明暗交界线上会从黑影里显出轮廓
     const ndl = e.dir.dot(this.sun);
     e.lit += (Math.min(1, Math.max(0, ndl * 1.6 + 0.45)) - e.lit) * Math.min(1, dt * 3);
-    e.mat.color.setHex(e.baseColor).multiplyScalar(0.42 + 0.58 * e.lit);
+    // 季节性配色：在明暗调好的基础上再轻度叠一层当季色相（春绿/夏黄/秋橙/冬蓝）
+    e.mat.color.setHex(e.baseColor).multiplyScalar(0.42 + 0.58 * e.lit).lerp(SEASON_MOB_TINT[this.season], 0.15);
 
     e.phase += dt * (e.kind === 'moth' ? 14 : 9);
     e.squash = Math.max(0, e.squash - dt * 7);
@@ -2649,9 +2704,14 @@ export class Game {
       }
     }
     // 终局倒计时：让玩家知道这一局有终点，而不是无限刷怪
+    const planetSuffix = this.planetLv > 0 ? ` · 第${this.planetLv + 1}星球` : '';
     this.elScore.textContent = this.finale
-      ? `${fmt(this.time)}  ·  守夜之夜  ·  击败最后一只 Boss`
-      : `${fmt(this.time)}  ·  击杀 ${this.kills}  ·  守夜 ${fmt(Math.max(0, FINALE_AT - this.time))}`;
+      ? `${fmt(this.time)}  ·  守夜之夜  ·  击败最后一只 Boss${planetSuffix}`
+      : `${fmt(this.time)}  ·  击杀 ${this.kills}  ·  ${SEASON_NAMES[this.season]}季 · 徽章 ${this.badges.filter(Boolean).length}/4${planetSuffix}`;
+    for (let i = 0; i < 4; i++) {
+      this.elSeasonWheel[i].classList.toggle('got', this.badges[i]);
+      this.elSeasonWheel[i].classList.toggle('cur', i === this.season);
+    }
     this.totemArrows();
     this.radar();
     let html = '';

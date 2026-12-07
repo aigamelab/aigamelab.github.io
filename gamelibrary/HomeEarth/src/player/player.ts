@@ -262,7 +262,7 @@ export class Player {
   }
 
   spawn() {
-    // 斐波那契球面采样，找一块平缓的陆地出生
+    // 斐波那契球面采样，找一块平缓、不在密林密石堆里的陆地出生
     const n = 400;
     for (let i = 0; i < n; i++) {
       const y = 1 - (2 * (i + 0.5)) / n;
@@ -270,7 +270,7 @@ export class Player {
       const a = i * 2.399963;
       _tmp.set(Math.cos(a) * r, y, Math.sin(a) * r);
       const h = this.planet.heightAt(_tmp);
-      if (h > 0.9 && h < 2.0 && Math.abs(y) < 0.7) {
+      if (h > 0.9 && h < 2.0 && Math.abs(y) < 0.7 && !this.planet.blockedAt(_tmp)) {
         this.dir.copy(_tmp);
         break;
       }
@@ -325,13 +325,14 @@ export class Player {
       _q.setFromAxisAngle(_axis, (DASH_SPEED * step) / (PLANET_R + this.height));
       _np.copy(this.dir).applyQuaternion(_q).normalize();
       const nh = this.planet.heightAt(_np);
-      if (nh > MIN_WALK_H || this.height - nh > 1.2) {
+      const flyOver = this.height - nh > 1.2;
+      if ((nh > MIN_WALK_H && !this.planet.blockedAt(_np)) || flyOver) {
         this.dir.copy(_np);
         this.heading.applyQuaternion(_q);
         this.dashDir.applyQuaternion(_q);
         this.speed = DASH_SPEED;
       } else {
-        this.dashT = 0; // 撞到深水就停
+        this.dashT = 0; // 撞到深水/密林密石堆就停
         this.speed = 0;
       }
       this.heading.addScaledVector(this.dir, -this.heading.dot(this.dir)).normalize();
@@ -347,8 +348,9 @@ export class Player {
       _np.copy(this.dir).applyQuaternion(_q).normalize();
 
       const nh = this.planet.heightAt(_np);
-      // 深水不可进入（跳在空中时放行）
-      if (nh > MIN_WALK_H || this.height - nh > 1.2) {
+      // 深水/密林密石堆的核心地带不可进入（跳在空中时放行）
+      const flyOver = this.height - nh > 1.2;
+      if ((nh > MIN_WALK_H && !this.planet.blockedAt(_np)) || flyOver) {
         this.dir.copy(_np);
         this.heading.applyQuaternion(_q);
         this.face.applyQuaternion(_q);

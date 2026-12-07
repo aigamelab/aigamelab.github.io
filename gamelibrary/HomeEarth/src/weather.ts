@@ -182,19 +182,13 @@ export class Weather {
     }
   }
 
-  /** 手动切换：晴 → 雨 → 雪 → 晴 */
-  cycle() {
-    const order: WeatherKind[] = ['clear', 'rain', 'snow'];
-    const next = order[(order.indexOf(this.kind === 'clear' && this.target === 0 ? 'clear' : this.kind) + 1) % 3];
-    if (next === 'clear') {
-      this.target = 0;
-      this.timer = 25;
-    } else {
-      this.kind = next;
-      this.target = 1;
-      this.timer = 70;
-    }
-  }
+  /** 按当前季节决定「要不要起风雨」：春多雨、夏多晴偶有雷阵雨、秋时雨时晴、冬多雪 */
+  private static readonly SEASON_BIAS: { kind: WeatherKind; chance: number }[] = [
+    { kind: 'rain', chance: 0.62 }, // 春
+    { kind: 'rain', chance: 0.22 }, // 夏
+    { kind: 'rain', chance: 0.4 },  // 秋
+    { kind: 'snow', chance: 0.72 }, // 冬
+  ];
 
   get overcast(): number {
     if (this.kind === 'rain') return this.intensity * 0.8;
@@ -208,19 +202,24 @@ export class Weather {
     return this.kind === 'rain' ? strength + '雨' : this.kind === 'snow' ? strength + '雪' : '晴';
   }
 
-  update(dt: number, dir: THREE.Vector3, heading: THREE.Vector3, zoomOut: number, viewScale: number) {
+  update(dt: number, dir: THREE.Vector3, heading: THREE.Vector3, zoomOut: number, viewScale: number, season = 0) {
     this.time += dt;
 
-    // 自动天气状态机
+    // 自动天气状态机：由当前季节决定倾向，不再随机瞎切、也不能手动控制
     this.timer -= dt;
     if (this.timer <= 0) {
       if (this.target > 0) {
         this.target = 0;
-        this.timer = 30 + Math.random() * 40;
-      } else if (this.intensity < 0.03) {
-        this.kind = Math.random() < 0.55 ? 'rain' : 'snow';
-        this.target = 0.55 + Math.random() * 0.45;
-        this.timer = 40 + Math.random() * 50;
+        this.timer = 26 + Math.random() * 34;
+      } else {
+        const bias = Weather.SEASON_BIAS[Math.min(3, Math.max(0, season))];
+        if (Math.random() < bias.chance) {
+          this.kind = bias.kind;
+          this.target = 0.5 + Math.random() * 0.5;
+          this.timer = 36 + Math.random() * 46;
+        } else {
+          this.timer = 20 + Math.random() * 30;
+        }
       }
     }
     const rate = 0.22 * dt;
