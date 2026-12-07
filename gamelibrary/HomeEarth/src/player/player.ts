@@ -116,7 +116,6 @@ export class Player {
     const pod = toon(PALETTE.sand);        // 种壳主色
     const podDk = toon(0xc9a463);          // 深色种壳（头部，形成双色分层）
     const root = toon(0x8a6a3c);           // 根尖，土棕
-    const rootDk = toon(0x6b4f2a);
     const leaf = toon(PALETTE.grass);
     const leafDk = toon(PALETTE.grassDark);
     const white = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -129,6 +128,12 @@ export class Player {
     const melonDk = toon(0x3f8f3a);
     const wood = toon(PALETTE.wood);
     const metal = toon(0x6a6f86);
+    // 牛仔配饰配色：沙漠西部风——皮革深棕/牛仔蓝披肩/暗红围巾/黄铜配件，
+    // 和武器的番茄红区分开，避免视觉上跟"弹药信号"混在一起
+    const denim = toon(0x3f5e86);
+    const leatherDk = toon(0x4a3220);
+    const brass = toon(0xd8a43a);
+    const kerchief = toon(0xa5443a);
 
     const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, _outline = 0.07) => {
       const mesh = new THREE.Mesh(geo, m);
@@ -144,8 +149,15 @@ export class Player {
       const g = new THREE.Group();
       g.position.set(x, HIP, 0);
       add(g, new THREE.CylinderGeometry(0.24, 0.28, 0.55, 8), root, 0, -0.28, 0, 0.1);
-      const foot = add(g, sph(0.32, 10, 8), rootDk, 0, -0.58, -0.05, 0.1);
+      // 牛仔靴：深棕皮革靴筒 + 翻边靴口，脚尖沿用原来的椭球形但换成皮革色
+      add(g, new THREE.CylinderGeometry(0.3, 0.26, 0.3, 8), leatherDk, 0, -0.46, 0, 0.1);
+      const cuff = add(g, new THREE.TorusGeometry(0.3, 0.05, 6, 10), leatherDk, 0, -0.33, 0, 0.08);
+      cuff.rotation.x = Math.PI / 2;
+      const foot = add(g, sph(0.32, 10, 8), leatherDk, 0, -0.58, -0.05, 0.1);
       foot.scale.set(1, 0.6, 1.25);
+      // 马刺：靴跟后侧一个小三角，牛仔标志性细节
+      const spur = add(g, new THREE.ConeGeometry(0.1, 0.16, 5), brass, 0, -0.56, 0.24, 0.08);
+      spur.rotation.x = Math.PI / 2;
       this.body.add(g);
       return g;
     };
@@ -164,9 +176,24 @@ export class Player {
     torso.scale.set(1, 0.9, 1);
     const band = add(this.upper, new THREE.TorusGeometry(0.98, 0.1, 6, 16), podDk, 0, 0.62, 0, 0.05);
     band.rotation.x = Math.PI / 2;
+    // 皮带 + 黄铜扣：卡在原有的接缝上，把"种壳身体"读出腰线，呼应牛仔形象
+    const belt = add(this.upper, new THREE.TorusGeometry(1.0, 0.1, 6, 16), leatherDk, 0, 0.3, 0, 0.06);
+    belt.rotation.x = Math.PI / 2;
+    add(this.upper, new THREE.BoxGeometry(0.22, 0.2, 0.08), brass, 0, 0.3, -1.0, 0.05);
+    // 牛仔肩斗篷：盖肩部到上胸的披肩（锥面），底边半径明显大于躯干同高处的球面半径，
+    // 才能露出一圈斗篷边缘，不然整个锥体会被种壳球体吞掉、完全看不见；
+    // 不往下盖住持枪的手臂
+    add(this.upper, new THREE.ConeGeometry(1.32, 0.85, 10, 1, true), denim, 0, 1.68, 0, 0.1);
     // 背部一颗随武器变色的小圆珠：既是"装备信号"，也只占一个面块，不堆砌细节
     this.pouchMat = toon(0xe8452c);
     add(this.upper, sph(0.32, 7, 5), this.pouchMat, 0, 1.0, 0.92, 0.08);
+    // 颈间暗红围巾：扁球做围脖主体，一个倒三角做垂下的巾角，卡在头和身体的接缝处；
+    // 这一高度头部球体的半径比躯干大，围巾必须探出头部球面才看得见，
+    // 所以放大球体并把 z 推得更靠外
+    const kerchiefMain = add(this.upper, sph(0.52, 8, 5), kerchief, 0, 1.55, -1.05, 0.08);
+    kerchiefMain.scale.set(1, 0.48, 0.65);
+    const kerchiefTail = add(this.upper, new THREE.ConeGeometry(0.2, 0.42, 4), kerchief, 0, 1.3, -1.28, 0.08);
+    kerchiefTail.rotation.x = Math.PI;
 
     // 头：深一档的种壳球，和浅色身体分成上下两段
     this.head = new THREE.Group();
