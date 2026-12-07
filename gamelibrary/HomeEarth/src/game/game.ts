@@ -27,6 +27,8 @@ const SEASON_MOB_TINT = [
   new THREE.Color(0xe0803a),
   new THREE.Color(0x9fc6f0),
 ];
+/** 换季 Toast 配色，和上面的怪物季节色同源，一眼能对上当前是哪一季 */
+const SEASON_TOAST_CSS = ['#5cb85c', '#d9a23a', '#d9772e', '#4a7fc0'];
 /**
  * 冲刺的「擦身闪避」：冲刺本身不再白送无敌，只有从威胁身边擦过去才兑换成 i-frame。
  * 距离是世界单位；安心冲（不贴怪）仍然位移快，但换不到无敌。
@@ -1318,10 +1320,17 @@ export class Game {
     if (crossed > this.seasonIdx) {
       for (let s = this.seasonIdx; s < crossed; s++) {
         this.badges[s] = true;
-        this.toast(`${SEASON_NAMES[s]}季徽章 · 获得`, '#4aa8ff');
+        this.toast(`${SEASON_NAMES[s]}季徽章 · 获得`, SEASON_TOAST_CSS[s]);
       }
       this.seasonIdx = crossed;
-      sfx.levelup();
+      // 换季是个容易被战斗淹没的时刻：专门给一次全屏闪光 + 震屏 + 独立音效，
+      // 不再和升级音混在一起，才会被注意到
+      sfx.season();
+      this.shake = Math.max(this.shake, 0.4);
+      this.kick = Math.max(this.kick, 0.8);
+      this.elFlash.classList.remove('on');
+      void this.elFlash.offsetWidth;
+      this.elFlash.classList.add('on');
     }
     // 终局：守夜之夜。集满四季徽章才会刷出最后一只 Boss，打倒它就赢下这一局
     if (!this.finale && this.badges.every(Boolean)) {
@@ -1675,8 +1684,9 @@ export class Game {
     // 背光面变暗：暗面爬来的怪在明暗交界线上会从黑影里显出轮廓
     const ndl = e.dir.dot(this.sun);
     e.lit += (Math.min(1, Math.max(0, ndl * 1.6 + 0.45)) - e.lit) * Math.min(1, dt * 3);
-    // 季节性配色：在明暗调好的基础上再轻度叠一层当季色相（春绿/夏黄/秋橙/冬蓝）
-    e.mat.color.setHex(e.baseColor).multiplyScalar(0.42 + 0.58 * e.lit).lerp(SEASON_MOB_TINT[this.season], 0.15);
+    // 季节性配色：在明暗调好的基础上叠一层当季色相（春绿/夏黄/秋橙/冬蓝）；
+    // 之前只叠 0.15 太淡，几乎看不出换季，提到 0.32 才能一眼分辨出当前季节
+    e.mat.color.setHex(e.baseColor).multiplyScalar(0.42 + 0.58 * e.lit).lerp(SEASON_MOB_TINT[this.season], 0.32);
 
     e.phase += dt * (e.kind === 'moth' ? 14 : 9);
     e.squash = Math.max(0, e.squash - dt * 7);

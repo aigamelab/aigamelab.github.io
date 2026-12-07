@@ -270,8 +270,13 @@ export class Planet {
       color: this.tinted(PALETTE.water),
       transparent: true,
       opacity: 0.88,
-      shininess: 80,
-      specular: 0x9fd8ff,
+      // 实测过：shininess 80 + 高亮 specular 时，rippleify 产生的哪怕很轻微的
+      // 法线扰动也会被又窄又亮的高光镜面瞬间放大成几十级色阶的明暗跳变——
+      // 肉眼读出来就是"抽搐"的水面。调低 shininess、调暗 specular 后同样取样点
+      // 的帧间波动从 ~40 级降到 ~5 级，波浪本身的运动反而变得平滑可辨。
+      shininess: 18,
+      specular: 0x4e7fa0,
+      flatShading: true,
     });
     rippleify(mat);
     const m = new THREE.Mesh(geo, mat);

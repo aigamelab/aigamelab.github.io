@@ -96,8 +96,10 @@
   #kill.on{animation:killPop 1s cubic-bezier(.2,1.6,.4,1) forwards}
   @keyframes killPop{0%{opacity:0;transform:translate(-50%,10px) scale(.4) rotate(-6deg)}14%{opacity:1;transform:translate(-50%,0) scale(1.25) rotate(2deg)}28%{transform:translate(-50%,0) scale(1) rotate(0)}78%{opacity:1}100%{opacity:0;transform:translate(-50%,-26px) scale(.95)}}
   #flash{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:4;background:radial-gradient(circle,rgba(255,244,190,.95),rgba(255,160,50,.6) 60%,rgba(255,120,30,0))}
-  #flash.on{animation:flashA .7s ease-out}
-  @keyframes flashA{0%{opacity:1}100%{opacity:0}}
+  /* ease-out 会让 opacity 在动画前段就快速跌到 0，闪光撑不到一帧就消失，等于看不见；
+     ease-in 则保持亮度一段时间再加速收尾，才有"闪一下"的效果 */
+  #flash.on{animation:flashA .7s ease-in}
+  @keyframes flashA{0%{opacity:1}70%{opacity:.85}100%{opacity:0}}
   /* 「前往下一星球」过场：白光汇聚后向外炸开，盖住整屏再淡出，掩护身后重开场景 */
   #warp{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:10;
     background:radial-gradient(circle,rgba(255,255,255,.98),rgba(170,215,255,.75) 42%,rgba(40,50,110,.35) 72%,rgba(0,0,0,0) 100%)}

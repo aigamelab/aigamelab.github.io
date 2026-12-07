@@ -7,7 +7,8 @@ const OVERCAST_BG = new THREE.Color(0x8d98a6);
 const NIGHT_BG = new THREE.Color(PALETTE.deepSpace);
 const DAY_AMB = new THREE.Color(0xdfeaff);
 const NIGHT_AMB = new THREE.Color(0x7d8ae0);
-/** 四季色调：春嫩绿、夏暖黄、秋橙、冬冷蓝；轻度混入背景/环境光，给每季一点氛围差异 */
+/** 四季色调：春嫩绿、夏暖黄、秋橙、冬冷蓝；混入背景/环境光，让每季的天色氛围能一眼分辨
+ * （之前混合强度只有 0.1~0.12，几乎看不出来，现在提到 0.28~0.3） */
 const SEASON_TINT = [
   new THREE.Color(0xbfe6a0),
   new THREE.Color(0xffe59a),
@@ -81,11 +82,11 @@ export class DayNight {
     this.moon.position.copy(this.sunDir).multiplyScalar(-300);
     this.moon.intensity = 1.5 * (1 - d) * (1 - overcast * 0.4);
     this.lantern.intensity = 70 * (1 - d) * (1 - zoomOut);
-    this.ambient.color.copy(NIGHT_AMB).lerp(DAY_AMB, d).lerp(tint, 0.1 * d);
+    this.ambient.color.copy(NIGHT_AMB).lerp(DAY_AMB, d).lerp(tint, 0.3 * d);
     this.ambient.intensity = (1.4 - d * 0.2) * (1 + overcast * 0.15);
 
     this.bg.copy(NIGHT_BG).lerp(DAY_BG, d).lerp(OVERCAST_BG, overcast * d * (1 - zoomOut)).lerp(NIGHT_BG, zoomOut);
-    this.bg.lerp(tint, 0.12 * d * (1 - zoomOut));
+    this.bg.lerp(tint, 0.28 * d * (1 - zoomOut));
     (this.stars.material as THREE.PointsMaterial).opacity = Math.max((1 - d) * (1 - overcast * 0.8), zoomOut);
     this.sunMesh.visible = overcast < 0.4;
 
