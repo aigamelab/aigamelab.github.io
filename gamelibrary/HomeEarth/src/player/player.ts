@@ -174,9 +174,22 @@ export class Player {
     this.upper.add(this.head);
     add(this.head, sph(1.3, 9, 7), podDk, 0, 0, 0, 0.05);
 
-    // 头顶的嫩芽（种田主题标志）：会随动作摇摆
+    // 牛仔帽：贴着头顶的扁帽檐 + 矮圆顶帽冠 + 帽圈，只盖住头顶一小截，
+    // 露出下面大半个圆头——宽帽檐俯视时是很有辨识度的圆盘轮廓，解决纯圆头
+    // 俯视显得单薄的问题；帽冠做矮圆顶（球体压扁）而不是高筒，避免俯视时
+    // 平涂顶面在光照下读成一个深色洞。配色用 wood（区别于头部 podDk 的
+    // 暖棕色），帽圈借番茄红点缀呼应武器主题。
+    const hat = new THREE.Group();
+    add(hat, new THREE.CylinderGeometry(1.42, 1.42, 0.1, 12), wood, 0, 0.95, 0, 0.08);
+    const crown = add(hat, sph(0.76, 9, 6), wood, 0, 1.12, 0, 0.08);
+    crown.scale.set(1, 0.58, 1);
+    const hatband = add(hat, new THREE.TorusGeometry(0.73, 0.065, 6, 14), tomato, 0, 0.98, 0, 0.05);
+    hatband.rotation.x = Math.PI / 2;
+    this.head.add(hat);
+
+    // 头顶的嫩芽（种田主题标志）：挪到帽顶冒出来，会随动作摇摆
     this.sprout = new THREE.Group();
-    this.sprout.position.set(0, 1.28, 0.05);
+    this.sprout.position.set(0, 1.62, 0.05);
     add(this.sprout, new THREE.CylinderGeometry(0.07, 0.1, 0.45, 6), leafDk, 0, 0.18, 0, 0.1);
     const l1 = add(this.sprout, sph(0.42, 8, 6), leaf, -0.38, 0.5, 0, 0.1);
     l1.scale.set(1, 0.42, 0.62);
