@@ -20,7 +20,9 @@ const COLOR_STOPS: [number, number][] = [
 const _ca = new THREE.Color();
 const _cb = new THREE.Color();
 
-export const PLANET_R = 26;
+// 2026-12：地图偏小（走一圈只要~25s，枪的基础射程几乎等于半径），半径翻倍放大，
+// 配套把武器射程/子弹速度（game.ts）、誓约经线范围（totem.ts）、摆件密度（本文件 buildProps）同步调整。
+export const PLANET_R = 52;
 const RIVER_DEPTH = 0.85;
 const RIVER_WIDTH = 0.075; // 弧度
 
@@ -300,7 +302,9 @@ export class Planet {
     const MIN_COS = Math.cos(2.6 / PLANET_R); // 树与树之间至少隔 2.6 个单位
 
     let tries = 0;
-    while (trunkPos.length < 150 && tries < 40000) {
+    // 半径翻倍后表面积×4，摆件目标数量同步×4，才不会显得空；间距常量 MIN_COS 已经是
+    // PLANET_R 相对值，不用改；tries 上限也同步放大，免得采样不够就提前退出循环。
+    while (trunkPos.length < 600 && tries < 160000) {
       tries++;
       randomDirInto(d, rand);
       const h = this.heightAt(d);
@@ -329,7 +333,7 @@ export class Planet {
     }
 
     tries = 0;
-    while (rockPos.length < 90 && tries < 20000) {
+    while (rockPos.length < 360 && tries < 80000) {
       tries++;
       randomDirInto(d, rand);
       const h = this.heightAt(d);
@@ -381,7 +385,7 @@ export class Planet {
     const stemPos: THREE.Matrix4[] = [];
     const petal = [0xff7a8a, 0xffd54a, 0xffffff, 0xc58bff, 0xff9d4a];
     tries = 0;
-    while ((grassPos.length < 1100 || flowerPos.length < 150) && tries < 60000) {
+    while ((grassPos.length < 4400 || flowerPos.length < 600) && tries < 240000) {
       tries++;
       randomDirInto(d, rand);
       const h = this.heightAt(d);
@@ -391,7 +395,7 @@ export class Planet {
       dummy.position.copy(d).multiplyScalar(PLANET_R + h - 0.05);
       dummy.quaternion.copy(quat);
       dummy.rotateY(rand() * 6.28);
-      if (flowerPos.length < 150 && meadow > 0.52 && rand() < 0.35) {
+      if (flowerPos.length < 600 && meadow > 0.52 && rand() < 0.35) {
         const s = 0.8 + rand() * 0.5;
         dummy.scale.set(s, s, s);
         dummy.updateMatrix();
@@ -399,7 +403,7 @@ export class Planet {
         flowerPos.push(dummy.matrix.clone());
         const c = new THREE.Color(petal[Math.floor(rand() * petal.length)]);
         flowerCol.push(c.r, c.g, c.b);
-      } else if (grassPos.length < 1100) {
+      } else if (grassPos.length < 4400) {
         const s = 0.7 + rand() * 0.9;
         dummy.scale.set(s, s * (0.8 + rand() * 0.6), s);
         dummy.updateMatrix();

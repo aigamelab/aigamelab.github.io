@@ -14,7 +14,9 @@ import {
 import type { Weather } from '../weather';
 
 const R = PLANET_R;
-const BULLET_SPEED = 46;
+// 2026-12：星球半径翻倍（26→52），子弹飞行速度同步翻倍，保持「子弹实际能飞多远」
+// 和锁定射程（下方 best 的 15/24/26→30/48/52）的比例不变。
+const BULLET_SPEED = 92;
 /** 终局：多少秒进入守夜之夜（刷出最后一只 Boss） */
 const FINALE_AT = 300;
 /**
@@ -302,7 +304,7 @@ const WEAPONS: Record<WeaponId, { name: string; icon: string; desc: string; cost
   bomb: { name: '西瓜炸弹', icon: '炸', desc: '抛物线投掷，落地爆炸，大范围伤害', cost: 100, color: '#5fb85a' },
 };
 
-const BOMB_SPEED = 30;
+const BOMB_SPEED = 60;
 const ZONE_NEED = 15;
 
 const metaCost = (m: MetaDef, lv: number) => Math.round(m.base * (1 + lv * 0.7));
@@ -1649,7 +1651,7 @@ export class Game {
     const p = this.p;
     this.fireCd -= dt;
     let target: Enemy | null = null;
-    let best = (this.weapon === 'shotgun' ? 15 : this.weapon === 'bomb' ? 26 : 24) * this.rangeMul;
+    let best = (this.weapon === 'shotgun' ? 30 : this.weapon === 'bomb' ? 52 : 48) * this.rangeMul;
     for (const e of this.enemies) {
       if (e.hp <= 0) continue;
       const d = dist(e.dir, p.dir);

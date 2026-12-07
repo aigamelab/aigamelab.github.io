@@ -41,8 +41,10 @@ export interface Totem {
   lathe: Meridian | null;
 }
 
-/** 誓约生效半径（世界距离）：走出这个距离誓约自动解除，图腾消失 */
-export const MERIDIAN_REACH = 34;
+/** 誓约生效半径（世界距离）：走出这个距离誓约自动解除，图腾消失
+ * 2026-12：星球半径翻倍（26→52），这个「世界距离」常量同步翻倍，否则誓约覆盖范围
+ * 相对新地图会缩水一半，走两步就掉誓约。 */
+export const MERIDIAN_REACH = 68;
 /** 立誓后的持续时间（秒）：滑落 45 秒后誓约自然消退，逼你继续往前打 */
 export const TOTEM_DURATION = 45;
 /** 生效半径 */
@@ -53,8 +55,8 @@ export const MERIDIAN_VULN = 1.3;
 export const MERIDIAN_SPEED = 1.25;
 /** 判定是否踩线的角宽（弧度），对应色带半宽 1.6 + 光晕 */
 export const MERIDIAN_ANG = 0.095;
-/** 图腾脚下这段经线不算风险（世界距离），避免「站在图腾里也在挨罚」 */
-export const MERIDIAN_SAFE = 8;
+/** 图腾脚下这段经线不算风险（世界距离），同步翻倍 */
+export const MERIDIAN_SAFE = 16;
 
 const ink = new THREE.MeshBasicMaterial({ color: 0x1b1b2a, side: THREE.BackSide });
 
