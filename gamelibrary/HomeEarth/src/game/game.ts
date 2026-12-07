@@ -2689,7 +2689,7 @@ export class Game {
 
   private hud() {
     this.elHp.style.width = Math.max(0, (this.hp / this.s.maxHp) * 100) + '%';
-    this.elHpText.textContent = `${Math.ceil(Math.max(0, this.hp))} / ${this.s.maxHp}`;
+    this.elHpText.textContent = `${Math.ceil(Math.max(0, this.hp))} / ${Math.round(this.s.maxHp)}`;
     this.elXp.style.width = (this.xp / this.need) * 100 + '%';
     this.elXp.classList.toggle('hit', this.time - this.xpHitT < 0.12);
     this.elLv.textContent = 'Lv ' + this.level;

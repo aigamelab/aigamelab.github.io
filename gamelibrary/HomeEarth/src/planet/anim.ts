@@ -32,13 +32,16 @@ export function swayify(mat: THREE.Material, strength: number, base = 0) {
   );
 }
 
-/** 海面起伏：沿球面法线做缓慢的正弦波 */
+/** 海面起伏：沿球面法线做缓慢的正弦波。
+ * 水网格相邻顶点间距约 3~4 个单位，之前的频率系数（0.9/0.6/0.8）导致相邻顶点
+ * 相位差超过半个周期，波浪在小范围内来回打架，读出来是"碎裂"的水面而不是
+ * 连贯的起伏；这里把频率降到约 1/7，让一个波长覆盖足够多顶点，起伏才连贯。 */
 export function rippleify(mat: THREE.Material) {
   chain(mat as Mat, '_ripple', (vs) =>
     vs.replace(
       '#include <begin_vertex>',
       `#include <begin_vertex>
-      transformed += normalize(position) * (sin(uTime * 1.3 + position.x * 0.9 + position.y * 0.6) * cos(uTime * 0.9 + position.z * 0.8) * 0.08);`
+      transformed += normalize(position) * (sin(uTime * 1.1 + position.x * 0.13 + position.y * 0.09) * cos(uTime * 0.7 + position.z * 0.11) * 0.09);`
     )
   );
 }
