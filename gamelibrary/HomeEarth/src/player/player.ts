@@ -125,12 +125,12 @@ export class Player {
     const melonDk = toon(0x3f8f3a);
     const wood = toon(PALETTE.wood);
     const metal = toon(0x6a6f86);
-    // 牛仔配饰配色：沙漠西部风——皮革深棕/牛仔蓝披肩/暗红围巾/黄铜配件，
-    // 和武器的番茄红区分开，避免视觉上跟"弹药信号"混在一起
+    // 牛仔配饰配色：沙漠西部风——皮革深棕/牛仔蓝披肩/黄铜配件。
+    // 红色不放在配饰上，只留给武器弹药这一种语义，避免头部附近出现红色
+    // 被误读成"嘴"。
     const denim = toon(0x3f5e86);
     const leatherDk = toon(0x4a3220);
     const brass = toon(0xd8a43a);
-    const kerchief = toon(0xa5443a);
 
     const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, _outline = 0.07) => {
       const mesh = new THREE.Mesh(geo, m);
@@ -189,10 +189,12 @@ export class Player {
     // 背部一颗随武器变色的小圆珠：既是"装备信号"，也只占一个面块，不堆砌细节
     this.pouchMat = toon(0xe8452c);
     add(this.upper, sph(0.19, 7, 5), this.pouchMat, 0, 0.68, 0.46, 0.08);
-    // 颈间暗红围巾：扁球做围脖主体，一个倒三角做垂下的巾角，卡在脖子和肩线之间
-    const kerchiefMain = add(this.upper, sph(0.28, 8, 5), kerchief, 0, 1.1, -0.5, 0.08);
+    // 颈间围巾：扁球做围脖主体，一个倒三角做垂下的巾角，卡在脖子和肩线之间。
+    // 改成深棕皮革色而不是暗红——红色在头部高度上出现得太容易和"嘴"混淆，
+    // 红色现在只留给武器弹药这一种语义。
+    const kerchiefMain = add(this.upper, sph(0.28, 8, 5), leatherDk, 0, 1.1, -0.5, 0.08);
     kerchiefMain.scale.set(1, 0.46, 0.62);
-    const kerchiefTail = add(this.upper, new THREE.ConeGeometry(0.16, 0.3, 4), kerchief, 0, 0.95, -0.6, 0.08);
+    const kerchiefTail = add(this.upper, new THREE.ConeGeometry(0.16, 0.3, 4), leatherDk, 0, 0.95, -0.6, 0.08);
     kerchiefTail.rotation.x = Math.PI;
 
     // 头：半径明显小于肩宽，和深色种壳球区分出"头"而不是"复刻躯干的第二颗球"
@@ -201,12 +203,16 @@ export class Player {
     this.upper.add(this.head);
     add(this.head, sph(0.5, 9, 7), podDk, 0, 0, 0, 0.05);
 
-    // 牛仔帽：贴着头顶的扁帽檐 + 矮圆顶帽冠 + 帽圈，尺寸随头部等比缩小
+    // 牛仔帽：贴着头顶的扁帽檐 + 矮圆顶帽冠 + 帽圈，尺寸随头部等比缩小。
+    // 帽圈必须收在帽冠同高度处的半径以内（帽冠是压扁球，腰部最宽也就 0.33），
+    // 否则会从帽檐交接处露出一条细弧；再加一条鲜艳的番茄红，从正面看就像
+    // 一张咧开的红嘴。所以这里收小半径并换成深棕皮革色——帽圈只当作一道
+    // 阴影细节，不抢脸部的视觉权重。
     const hat = new THREE.Group();
     add(hat, new THREE.CylinderGeometry(0.62, 0.62, 0.05, 12), wood, 0, 0.36, 0, 0.08);
     const crown = add(hat, sph(0.33, 9, 6), wood, 0, 0.43, 0, 0.08);
     crown.scale.set(1, 0.58, 1);
-    const hatband = add(hat, new THREE.TorusGeometry(0.31, 0.03, 6, 14), tomato, 0, 0.37, 0, 0.05);
+    const hatband = add(hat, new THREE.TorusGeometry(0.25, 0.04, 6, 14), leatherDk, 0, 0.34, 0, 0.05);
     hatband.rotation.x = Math.PI / 2;
     this.head.add(hat);
 

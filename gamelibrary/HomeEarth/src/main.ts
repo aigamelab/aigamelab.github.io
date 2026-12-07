@@ -8,7 +8,7 @@ import { Weather } from './weather';
 import { Sky } from './sky';
 import { PLANET_R } from './planet/terrain';
 import { Game, SEASON_NAMES } from './game/game';
-import { timeU } from './planet/anim';
+import { timeU, zoomU } from './planet/anim';
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const infoEl = document.getElementById('info')!;
@@ -95,6 +95,9 @@ function frame(now: number) {
     dayNight.lantern.position.copy(player.worldPos).addScaledVector(player.dir, 4);
     dayNight.update(dt, input.fast ? 25 : 1, player.dir, follow.zoomOut, weather.overcast, game.season);
     timeU.value += dt;
+    // 镜头拉远时压低水波位移幅度：flatShading 的屏幕空间导数在远景会抖动，
+    // 幅度越小抖动越不明显（详见 anim.ts 里 rippleify 的说明）
+    zoomU.value = follow.zoomOut;
     sky.update(dayNight.sunDir, dayNight.localDay, weather.overcast, follow.zoomOut);
   }
 
