@@ -53,17 +53,24 @@ export function swayify(mat: THREE.Material, strength: number, base = 0) {
  * 坐标求屏幕空间导数算出来的，不是预先烘焙好的静态法线。镜头拉远后一个像素
  * 覆盖的世界范围变大，这个导数本身逐帧抖动就会被放大成"抽搐"的水面——越远
  * 越明显，拉近反而没事，正是这个原因。治根的办法不是再调材质参数，而是让
- * 波浪位移幅度随镜头拉远程度衰减，这样导数的抖动幅度也跟着变小。 */
+ * 波浪位移幅度随镜头拉远程度衰减，这样导数的抖动幅度也跟着变小。
+ *
+ * aSeaMask（由 terrain.ts 的 buildWater 逐顶点算好写进几何体）：陆地顶点=0，
+ * 真正的海面=1。陆地部分的水面网格只是被下压藏在地表以下的"保险层"，根本
+ * 不该动——乘上这个 mask 后陆地顶点完全不参与波浪位移，即使网格分辨率不匹配
+ * 导致个别地方还是漏出一点点，露出来的也是静止的，不会跟着波浪一起抽搐。 */
 export function rippleify(mat: THREE.Material) {
   chain(
     mat as Mat,
     '_ripple',
     (vs) =>
-      vs.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
-      transformed += normalize(position) * (sin(uTime * 1.1 + position.x * 0.13 + position.y * 0.09) * cos(uTime * 0.7 + position.z * 0.11) * 0.09 * (1.0 - uZoomOut) * (1.0 - uZoomOut));`
-      ),
+      vs
+        .replace('void main() {', 'attribute float aSeaMask;\nvoid main() {')
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+      transformed += normalize(position) * (sin(uTime * 1.1 + position.x * 0.13 + position.y * 0.09) * cos(uTime * 0.7 + position.z * 0.11) * 0.09 * (1.0 - uZoomOut) * (1.0 - uZoomOut) * aSeaMask);`
+        ),
     { uZoomOut: zoomU }
   );
 }

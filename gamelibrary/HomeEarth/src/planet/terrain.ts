@@ -258,13 +258,24 @@ export class Planet {
   private buildWater(): THREE.Mesh {
     const geo = new THREE.IcosahedronGeometry(PLANET_R, 14);
     const pos = geo.attributes.position as THREE.BufferAttribute;
+    // 水面网格（14 级细分）比地形网格（40 级细分）稀疏得多，两者在同一个噪声
+    // 函数上采样的点并不重合：陆地上地形局部凹陷的地方，水面网格插值出来的
+    // 高度可能反而更高，于是在不该有水的陆地上刺穿地表冒出来。对策两条：
+    // ① 陆地下埋深度从 0.18 加大到 LAND_BURY，吃掉两套网格之间的采样误差；
+    // ② 记录每个顶点"是否真的在海里"（aSeaMask），陆地顶点完全关掉波浪位移——
+    // 这样即使个别地方埋深仍不够、漏出一点点网格，露出来的也是静止的，
+    // 不会跟着波浪一起抽搐。
+    const LAND_BURY = 0.65;
+    const seaMask = new Float32Array(pos.count);
     for (let i = 0; i < pos.count; i++) {
       _v.set(pos.getX(i), pos.getY(i), pos.getZ(i)).normalize();
       const h = this.heightAt(_v);
-      const waterH = h < 0 ? 0 : h - 0.18;
+      const waterH = h < 0 ? 0 : h - LAND_BURY;
       const r = PLANET_R + waterH;
       pos.setXYZ(i, _v.x * r, _v.y * r, _v.z * r);
+      seaMask[i] = 1 - smoothstep(-0.3, 0.1, h);
     }
+    geo.setAttribute('aSeaMask', new THREE.BufferAttribute(seaMask, 1));
     geo.computeVertexNormals();
     const mat = new THREE.MeshPhongMaterial({
       color: this.tinted(PALETTE.water),
