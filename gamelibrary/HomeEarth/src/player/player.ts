@@ -29,6 +29,13 @@ const _m = new THREE.Matrix4();
 const _tmp = new THREE.Vector3();
 const _tg = new THREE.Vector3();
 const _cr = new THREE.Vector3();
+// 贴墙滑动用的次要 scratch 对象：合成方向撞墙时单独试左右/前后分量，
+// 不复用 _q/_axis/_np，避免打断「不管撞没撞都要转身」那段逻辑依赖的
+// 原始合成旋转量 _q。
+const _slide = new THREE.Vector3();
+const _axis2 = new THREE.Vector3();
+const _np2 = new THREE.Vector3();
+const _q2 = new THREE.Quaternion();
 
 export type WeaponVisual = 'pistol' | 'shotgun' | 'bomb';
 
@@ -379,7 +386,32 @@ export class Player {
         this.face.applyQuaternion(_q);
         this.speed = sp;
       } else {
+        // 合成方向被挡住（一头撞进密林/石堆核心或深水）时贴边滑一下：把
+        // 移动方向绕着星球法线左右偏转几个角度去试探，找到离原意图最近
+        // 且没被挡住的方向，按偏转角度把速度打个折再走，这样贴着障碍
+        // 边缘会自然地滑开——不然哪怕只是笔直走向一片看起来很普通的
+        // 树丛/石堆（没有视觉上的硬边界），也会整帧卡死不能动，玩家会
+        // 以为是卡 bug 而不是撞墙。按偏转角从小到大交替试左右两侧。
         this.speed = 0;
+        for (const deg of [25, -25, 50, -50, 75, -75, 90, -90]) {
+          const rad = (deg * Math.PI) / 180;
+          _q2.setFromAxisAngle(this.dir, rad);
+          _slide.copy(_move).applyQuaternion(_q2).normalize();
+          const sp2 = sp * Math.cos(rad);
+          const ang2 = (sp2 * dt) / (PLANET_R + this.height);
+          _axis2.crossVectors(this.dir, _slide).normalize();
+          _q2.setFromAxisAngle(_axis2, ang2);
+          _np2.copy(this.dir).applyQuaternion(_q2).normalize();
+          const nh2 = this.planet.heightAt(_np2);
+          const flyOver2 = this.height - nh2 > 1.2;
+          if ((nh2 > MIN_WALK_H && !this.planet.blockedAt(_np2)) || flyOver2) {
+            this.dir.copy(_np2);
+            this.heading.applyQuaternion(_q2);
+            this.face.applyQuaternion(_q2);
+            this.speed = sp2;
+            break;
+          }
+        }
       }
 
       // 面朝方向平滑转向移动方向
