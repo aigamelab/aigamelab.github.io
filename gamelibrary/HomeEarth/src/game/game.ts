@@ -5,7 +5,7 @@ import { rotateAlong, tangentToward, orient, dist, randomTangent } from './spher
 import { InstPool, Particles, blobShadow, crystalGeometry, heartGeometry } from './fx';
 import { Drape } from './drape';
 import { load, save } from '../storage';
-import { Enemy, Kind, KINDS, buildEnemy, setGlow } from './enemy';
+import { Enemy, Kind, KINDS, buildEnemy, setGlow, attachEnemyModel, animateEnemy, killEnemyAnim } from './enemy';
 import { sfx } from './sfx';
 import {
   Totem, TotemKind, TOTEM_DEF, TOTEM_DURATION, TOTEM_RADIUS, MERIDIAN_VULN, MERIDIAN_SPEED, MERIDIAN_ANG, MERIDIAN_REACH, MERIDIAN_SAFE,
@@ -1402,7 +1402,7 @@ export class Game {
       radius: def.radius * (elite ? 1.5 : 1), dmg: def.dmg * (1 + t / 520) * (elite ? 1.4 : 1) * (1 + this.planetLv * 0.08), xp: def.xp * (elite ? 8 : 1),
       ...b, flash: 0, knock: 0, phase: Math.random() * 6, orbCd: 0, elite, squash: 0,
       cd: boss ? 3 : 1.5 + Math.random() * 2, state: 0, st: 0, gh: 1, wet: false,
-      baseColor: def.color, lit: 1, turn: def.turn,
+      baseColor: def.color, lit: 1, turn: def.turn, hitPulse: false,
     };
     if (elite) {
       b.group.scale.multiplyScalar(1.5);
@@ -1421,6 +1421,7 @@ export class Game {
     this.syncEnemy(e, 0);
     this.scene.add(e.group);
     this.enemies.push(e);
+    attachEnemyModel(e);
     if (boss) this.boss = e;
     return e;
   }
@@ -1690,22 +1691,12 @@ export class Game {
 
     e.phase += dt * (e.kind === 'moth' ? 14 : 9);
     e.squash = Math.max(0, e.squash - dt * 7);
-    // 受击挤压：瞬间压扁再弹回
+    // 受击挤压：瞬间压扁再弹回——叠在骨骼动画外层的轻量 juice，和骨骼本身无关
     const sq = e.squash * 0.35;
     e.inner.scale.set(1 + sq, 1 + Math.sin(e.phase) * 0.07 - sq, 1 + sq);
-    // 迈步：对角腿交替摆动，原地不动（击退/前摇）时回正
-    if (e.legs.length) {
-      const moving = e.state === 0 || e.state === 2 ? 1 : 0;
-      const sw = Math.sin(e.phase * 1.9) * 0.75 * moving;
-      for (let i = 0; i < e.legs.length; i++) e.legs[i].rotation.x = (i % 2 ? -1 : 1) * sw;
-    }
-    if (e.kind === 'moth') {
-      e.inner.position.y = 0.8 + Math.sin(e.phase * 0.5) * 0.3;
-      e.wings[0].rotation.z = -Math.sin(e.phase * 2) * 0.75;
-      e.wings[1].rotation.z = Math.sin(e.phase * 2) * 0.75;
-    } else {
-      e.inner.position.y = Math.abs(Math.sin(e.phase * 0.5)) * 0.35;
-    }
+    // 飞蛾没有专属飞行骨骼动画，靠整体悬浮位移制造「飘在空中」的观感
+    e.inner.position.y = e.kind === 'moth' ? 0.8 + Math.sin(e.phase * 0.5) * 0.3 : 0;
+    animateEnemy(e, dt);
     e.flash = Math.max(0, e.flash - dt * 6);
     setGlow(e, e.flash * 0.9);
     if (e.elite && e.flash <= 0) setGlow(e, 'elite');
@@ -1886,6 +1877,7 @@ export class Game {
     e.hp -= dmg;
     e.flash = 1;
     e.squash = 1;
+    e.hitPulse = true;
     e.knock = e.kind === 'boss' ? 0.4 : e.elite ? 2 : e.kind === 'beetle' ? 3.5 : 8;
     this.combo++;
     this.comboT = 2.2;
@@ -2188,6 +2180,7 @@ export class Game {
       }
       // 不立刻消失：缩小旋转、全身泛白，约 0.35 秒后溶解
       setGlow(e, 1);
+      killEnemyAnim(e);
       this.dying.push({ e, t: 0, bs: e.group.scale.x, v: isBoss ? 5 : e.elite ? 11 : 20 });
       this.enemies[i] = this.enemies[this.enemies.length - 1];
       this.enemies.pop();
@@ -2223,6 +2216,7 @@ export class Game {
       const DUR = 0.55;
       // 被打飞：沿远离玩家的方向滑出、抛起、向后翻滚；最后 40% 才缩小消失
       const slide = d.v * Math.exp(-3.4 * d.t);
+      d.e.mixer?.update(dt);
       rotateAlong(d.e.dir, d.e.tan, (-slide * dt) / R);
       d.e.dir.normalize();
       const gh = Math.max(this.planet.heightAt(d.e.dir), -0.15);

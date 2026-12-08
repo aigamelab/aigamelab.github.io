@@ -44,6 +44,7 @@ player.spawn();
 scene.add(player.group);
 
 const game = new Game(scene, planet, player, camera, weather, planetLv);
+(window as any).__game = game; // TEMP-DEBUG: 敌人骨骼动画回归验证用，验证后移除
 const dayNight = new DayNight(scene);
 const follow = new FollowCamera(camera, planet);
 const input = new Input(canvas);

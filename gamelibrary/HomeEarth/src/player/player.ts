@@ -1,7 +1,16 @@
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Planet, PLANET_R } from '../planet/terrain';
 import { blobShadow } from '../game/fx';
-import { PALETTE } from '../palette';
+
+// 模型统一走 ES import（而不是 public/ 静态路径）：配合 vite.config.ts 里的
+// assetsInlineLimit，构建时会被编码成 base64 内嵌进 JS，dev/普通 build/
+// single-file build（npm run build:single）三种模式都能正常加载，不用
+// 再操心 singlefile.mjs 清理 dist-single 时把外部模型文件一起删掉的问题。
+import mageUrl from '../assets/models/characters/Skeleton_Mage.glb?url';
+import wandUrl from '../assets/models/weapons/wand_A.glb?url';
+import staffAUrl from '../assets/models/weapons/staff_A.glb?url';
+import staffBUrl from '../assets/models/weapons/staff_B.glb?url';
 
 export interface MoveInput {
   x: number; // 右为正
@@ -19,6 +28,13 @@ export const DASH_COOLDOWN = 2.4;
 const GRAVITY = 24;
 const JUMP_V = 9.5;
 const MIN_WALK_H = -0.8; // 低于这个高度（深水）不能走
+
+// 角色站立高度（脚到帽尖），对齐旧程序化牛仔角色的视觉比例，使 FollowCamera
+// 的固定机位参数（NEAR_UP/NEAR_BACK 等）不用跟着调整。
+const TARGET_HEIGHT = 3.4;
+// 高于此速度视为"跑"，用 Running_A；介于 0.2~此值之间用 Walking_A
+const RUN_SPEED_THRESHOLD = WALK * 1.05;
+const CROSSFADE = 0.15;
 
 const _right = new THREE.Vector3();
 const _move = new THREE.Vector3();
@@ -38,6 +54,22 @@ const _np2 = new THREE.Vector3();
 const _q2 = new THREE.Quaternion();
 
 export type WeaponVisual = 'pistol' | 'shotgun' | 'bomb';
+
+// 三种弹道武器（番茄单发 / 南瓜五连喷射 / 西瓜抛物线炸弹）对应法师手上
+// 三件造型由简到繁的法杖/魔杖，纯外观映射，不影响伤害/弹道逻辑。
+const WEAPON_MODEL: Record<WeaponVisual, string> = {
+  pistol: wandUrl,
+  shotgun: staffAUrl,
+  bomb: staffBUrl,
+};
+
+const gltfLoader = new GLTFLoader();
+
+interface OneShot {
+  action: THREE.AnimationAction;
+  /** 播放完毕后要淡回的常规循环状态名 */
+  resumeName: string;
+}
 
 export class Player {
   readonly group = new THREE.Group();
@@ -68,227 +100,134 @@ export class Player {
   /** 自动瞄准时的目标朝向（切平面单位向量），为空则面朝移动方向 */
   aim: THREE.Vector3 | null = null;
 
-  private legL: THREE.Group;
-  private legR: THREE.Group;
-  private armL: THREE.Group;
-  private armR: THREE.Group;
-  private upper: THREE.Group; // 躯干+头，做呼吸/后坐
-  private head: THREE.Group;
-  private gun: THREE.Group;
-  private gunShotgun: THREE.Group;
-  private gunBomb: THREE.Group;
-  /** 背部小圆珠：颜色跟随当前武器，让俯视背面也能看出装备 */
-  private pouchMat: THREE.MeshLambertMaterial;
-  private sprout: THREE.Group;
-  private body: THREE.Group;
+  /** 骨骼模型挂载容器：承载异步加载进来的 Skeleton_Mage 场景根节点 */
+  private body = new THREE.Group();
   private shadow: THREE.Mesh;
-  private walkPhase = 0;
-  private idleT = 0;
-  private recoil = 0;
-  private squash = 0;
+
+  private mixer: THREE.AnimationMixer | null = null;
+  private actions = new Map<string, THREE.AnimationAction>();
+  /** 当前常规循环状态名（Idle/Walking_A/Running_A/Jump_Idle/Dodge_Forward） */
+  private currentLoop = 'Idle';
+  /** 正在播放的一次性动作（施法/落地），非空时暂停常规状态机切换 */
+  private oneShot: OneShot | null = null;
+
+  private handSlot: THREE.Object3D | null = null;
+  private weaponNodes: Partial<Record<WeaponVisual, THREE.Object3D>> = {};
+  private currentWeapon: WeaponVisual = 'pistol';
+
   private wasGrounded = true;
 
-  /** 开火时调用：枪口后坐 + 身体后仰 */
+  /** 开火时调用：播放施法动作（快进播放，适配高射速连发） */
   kick() {
-    this.recoil = 1;
+    this.playOneShot('Spellcast_Shoot', 2.4);
   }
 
-  /** 切换武器外观：只换手持道具模型，不影响伤害/弹道逻辑 */
+  /** 切换武器外观：只换手持模型，不影响伤害/弹道逻辑 */
   setWeapon(id: WeaponVisual) {
-    this.gun.visible = id === 'pistol';
-    this.gunShotgun.visible = id === 'shotgun';
-    this.gunBomb.visible = id === 'bomb';
-    this.pouchMat.color.setHex(id === 'pistol' ? 0xe8452c : id === 'shotgun' ? 0xf0a43a : 0x5fb85a);
+    this.currentWeapon = id;
+    for (const key of Object.keys(this.weaponNodes) as WeaponVisual[]) {
+      const node = this.weaponNodes[key];
+      if (node) node.visible = key === id;
+    }
   }
 
-  /** 枪口世界坐标（用于发射子弹，三把武器共用同一个挂点） */
+  /** 枪口世界坐标（用于发射子弹，三把武器共用同一个手部挂点） */
   muzzleWorld(out = new THREE.Vector3()): THREE.Vector3 {
-    this.gun.updateWorldMatrix(true, false);
-    return out.set(0, 0.05, -1.55).applyMatrix4(this.gun.matrixWorld);
+    if (!this.handSlot) return out.copy(this.group.position);
+    this.handSlot.updateWorldMatrix(true, false);
+    return out.set(0, 0.1, -0.35).applyMatrix4(this.handSlot.matrixWorld);
   }
 
   constructor(private planet: Planet) {
-    this.body = new THREE.Group();
     this.group.add(this.body);
     this.shadow = blobShadow(1.7);
     this.group.add(this.shadow);
+    this.loadModel();
+  }
 
-    // 「种子精灵」主题：和敌人（虫/甲虫/野猪）一样走低多边形平涂路线，
-    // 不再是人形猎人——圆润种壳身体 + 嫩芽头饰，配色直接取自星球地形色板，
-    // 看起来像是"长在这颗星球上"而不是外来人类。材质和几何体的处理手法
-    // 与地形/草木完全同源（MeshLambertMaterial + flatShading，分段数砍到
-    // 能看出棱角），不再用卡通分阶渐变和黑色描边——那是另一套"贴纸手办"语言，
-    // 和没有描边的棱面地貌放在一起会有"图层不对"的割裂感。
-    const toon = (c: number) => new THREE.MeshLambertMaterial({ color: c, flatShading: true });
-    const pod = toon(PALETTE.sand);        // 种壳主色
-    const podDk = toon(0xc9a463);          // 深色种壳（头部，形成双色分层）
-    const root = toon(0x8a6a3c);           // 根尖，土棕
-    const leaf = toon(PALETTE.grass);
-    const leafDk = toon(PALETTE.grassDark);
-    const tomato = toon(0xe8452c);
-    const pumpkin = toon(0xf0a43a);
-    const pumpkinDk = toon(0xc27a1e);
-    const melon = toon(0x5fb85a);
-    const melonDk = toon(0x3f8f3a);
-    const wood = toon(PALETTE.wood);
-    const metal = toon(0x6a6f86);
-    // 牛仔配饰配色：沙漠西部风——皮革深棕/牛仔蓝披肩/黄铜配件。
-    // 红色不放在配饰上，只留给武器弹药这一种语义，避免头部附近出现红色
-    // 被误读成"嘴"。
-    const denim = toon(0x3f5e86);
-    const leatherDk = toon(0x4a3220);
-    const brass = toon(0xd8a43a);
+  private loadModel() {
+    gltfLoader.load(
+      mageUrl,
+      (gltf) => {
+        const root = gltf.scene;
+        const box = new THREE.Box3().setFromObject(root);
+        const size = new THREE.Vector3();
+        box.getSize(size);
+        const scale = size.y > 0 ? TARGET_HEIGHT / size.y : 1;
+        root.scale.setScalar(scale);
+        const box2 = new THREE.Box3().setFromObject(root);
+        root.position.y -= box2.min.y;
 
-    const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x = 0, y = 0, z = 0, _outline = 0.07) => {
-      const mesh = new THREE.Mesh(geo, m);
-      mesh.position.set(x, y, z);
-      parent.add(mesh);
-      return mesh;
-    };
-    const sph = (r: number, w = 7, h = 5) => new THREE.SphereGeometry(r, w, h);
+        root.traverse((child) => {
+          const mesh = child as THREE.Mesh;
+          if ((mesh as any).isMesh) {
+            mesh.castShadow = true;
+            mesh.receiveShadow = true;
+          }
+        });
+        this.body.add(root);
 
-    // 比例改成人形牛仔：抬高髋线、拉长双腿，躯干从近球体改成宽肩收腰的
-    // 梯形圆柱，头部半径明显小于肩宽，种子主题只保留配色和帽顶一颗嫩芽，
-    // 不再用根尖/种壳的轮廓撑起身体——解决"大头土豆"问题的核心是这几处
-    // 比例关系，而不是增删装饰细节。
-    const HIP = 1.5;
+        // GLTFLoader 会把节点名里的 . : / [] 等保留字符清洗掉（点号是动画轨道
+        // 路径分隔符），模型里的 "handslot.r" 加载进来后实际叫 "handslotr"。
+        this.handSlot = root.getObjectByName('handslotr') ?? null;
 
-    const makeLeg = (x: number) => {
-      const g = new THREE.Group();
-      g.position.set(x, HIP, 0);
-      // 大腿：上窄下更窄一点的锥柱，比旧版拉长近一倍
-      add(g, new THREE.CylinderGeometry(0.22, 0.2, 0.6, 8), root, 0, -0.3, 0, 0.1);
-      // 小腿+牛仔靴筒：从膝线往下渐渐张开成靴口
-      add(g, new THREE.CylinderGeometry(0.2, 0.25, 0.5, 8), leatherDk, 0, -0.85, 0, 0.1);
-      const cuff = add(g, new THREE.TorusGeometry(0.22, 0.045, 6, 10), leatherDk, 0, -0.62, 0, 0.08);
-      cuff.rotation.x = Math.PI / 2;
-      const foot = add(g, sph(0.26, 10, 8), leatherDk, 0, -1.1, -0.04, 0.1);
-      foot.scale.set(1, 0.55, 1.25);
-      // 马刺：靴跟后侧一个小三角，牛仔标志性细节
-      const spur = add(g, new THREE.ConeGeometry(0.09, 0.14, 5), brass, 0, -1.08, 0.2, 0.08);
-      spur.rotation.x = Math.PI / 2;
-      this.body.add(g);
-      return g;
-    };
-    this.legL = makeLeg(-0.26);
-    this.legR = makeLeg(0.26);
+        const mixer = new THREE.AnimationMixer(root);
+        this.mixer = mixer;
+        for (const clip of gltf.animations) {
+          const action = mixer.clipAction(clip);
+          action.enabled = true;
+          this.actions.set(clip.name, action);
+        }
+        // 所有动作一次性 play()，之后只通过 effectiveWeight / crossFadeTo 控制
+        // 混合比例——这是 three.js 官方 crossfade 示例推荐的写法，比临时
+        // play()/stop() 更不容易出现"动作卡在中间一帧"的问题。
+        for (const [name, action] of this.actions) {
+          action.setEffectiveWeight(name === 'Idle' ? 1 : 0);
+          action.play();
+        }
+        this.currentLoop = 'Idle';
 
-    this.upper = new THREE.Group();
-    this.upper.position.y = HIP;
-    this.body.add(this.upper);
+        mixer.addEventListener('finished', (e) => {
+          const current = this.oneShot;
+          if (!current || (e as any).action !== current.action) return;
+          this.oneShot = null;
+          const resume = this.actions.get(current.resumeName);
+          if (!resume) return;
+          resume.reset();
+          resume.setEffectiveTimeScale(1);
+          resume.setEffectiveWeight(1);
+          resume.play();
+          current.action.crossFadeTo(resume, 0.1, false);
+        });
 
-    // 躯干：宽肩收腰的梯形圆柱（上大下小），比旧版的近球体多了肩线和腰线，
-    // 不再是一颗蛋形种壳——配色仍沿用种壳沙色，只是形状读成"穿着衬衫的
-    // 躯干"而不是"一颗种子"
-    add(this.upper, new THREE.CylinderGeometry(0.52, 0.32, 1.05, 8), pod, 0, 0.525, 0, 0.07);
-    // 胸线接缝：深色一圈，呼应旧版双色分层
-    const band = add(this.upper, new THREE.TorusGeometry(0.47, 0.06, 6, 16), podDk, 0, 0.8, 0, 0.05);
-    band.rotation.x = Math.PI / 2;
-    // 皮带 + 黄铜扣：卡在腰线（躯干底部，和腿的接缝处）
-    const belt = add(this.upper, new THREE.TorusGeometry(0.33, 0.07, 6, 16), leatherDk, 0, 0.08, 0, 0.06);
-    belt.rotation.x = Math.PI / 2;
-    add(this.upper, new THREE.BoxGeometry(0.18, 0.16, 0.06), brass, 0, 0.08, -0.33, 0.05);
-    // 脖子：窄圆柱过渡躯干和头部，是人形比例里不能少的一节，旧版没有脖子
-    // 直接头接身体，所以头看起来像焊在球体上
-    add(this.upper, new THREE.CylinderGeometry(0.2, 0.24, 0.28, 8), podDk, 0, 1.17, 0, 0.05);
-    // 牛仔肩斗篷：盖肩部的披肩（锥面），底边半径大于躯干肩部半径才能露出边缘
-    add(this.upper, new THREE.ConeGeometry(0.72, 0.55, 10, 1, true), denim, 0, 1.1, 0, 0.1);
-    // 背部一颗随武器变色的小圆珠：既是"装备信号"，也只占一个面块，不堆砌细节
-    this.pouchMat = toon(0xe8452c);
-    add(this.upper, sph(0.19, 7, 5), this.pouchMat, 0, 0.68, 0.46, 0.08);
-    // 颈间围巾：扁球做围脖主体，一个倒三角做垂下的巾角，卡在脖子和肩线之间。
-    // 改成深棕皮革色而不是暗红——红色在头部高度上出现得太容易和"嘴"混淆，
-    // 红色现在只留给武器弹药这一种语义。
-    const kerchiefMain = add(this.upper, sph(0.28, 8, 5), leatherDk, 0, 1.1, -0.5, 0.08);
-    kerchiefMain.scale.set(1, 0.46, 0.62);
-    const kerchiefTail = add(this.upper, new THREE.ConeGeometry(0.16, 0.3, 4), leatherDk, 0, 0.95, -0.6, 0.08);
-    kerchiefTail.rotation.x = Math.PI;
+        this.loadWeapons();
+      },
+      undefined,
+      (err) => console.error('[Player] 模型加载失败', err),
+    );
+  }
 
-    // 头：半径明显小于肩宽，和深色种壳球区分出"头"而不是"复刻躯干的第二颗球"
-    this.head = new THREE.Group();
-    this.head.position.y = 1.4;
-    this.upper.add(this.head);
-    add(this.head, sph(0.5, 9, 7), podDk, 0, 0, 0, 0.05);
-
-    // 牛仔帽：贴着头顶的扁帽檐 + 矮圆顶帽冠 + 帽圈，尺寸随头部等比缩小。
-    // 帽圈必须收在帽冠同高度处的半径以内（帽冠是压扁球，腰部最宽也就 0.33），
-    // 否则会从帽檐交接处露出一条细弧；再加一条鲜艳的番茄红，从正面看就像
-    // 一张咧开的红嘴。所以这里收小半径并换成深棕皮革色——帽圈只当作一道
-    // 阴影细节，不抢脸部的视觉权重。
-    const hat = new THREE.Group();
-    add(hat, new THREE.CylinderGeometry(0.62, 0.62, 0.05, 12), wood, 0, 0.36, 0, 0.08);
-    const crown = add(hat, sph(0.33, 9, 6), wood, 0, 0.43, 0, 0.08);
-    crown.scale.set(1, 0.58, 1);
-    const hatband = add(hat, new THREE.TorusGeometry(0.25, 0.04, 6, 14), leatherDk, 0, 0.34, 0, 0.05);
-    hatband.rotation.x = Math.PI / 2;
-    this.head.add(hat);
-
-    // 种田主题只保留帽顶一颗小嫩芽当装饰，不再是撑起整个头顶的大造型
-    this.sprout = new THREE.Group();
-    this.sprout.position.set(0, 0.56, 0.05);
-    add(this.sprout, new THREE.CylinderGeometry(0.035, 0.05, 0.2, 6), leafDk, 0, 0.1, 0, 0.1);
-    const l1 = add(this.sprout, sph(0.17, 8, 6), leaf, -0.15, 0.24, 0, 0.1);
-    l1.scale.set(1, 0.42, 0.62);
-    l1.rotation.z = 0.55;
-    const l2 = add(this.sprout, sph(0.17, 8, 6), leaf, 0.15, 0.24, 0, 0.1);
-    l2.scale.set(1, 0.42, 0.62);
-    l2.rotation.z = -0.55;
-    this.head.add(this.sprout);
-
-    // 去掉五官：宽帽檐压低投下的阴影本来就会盖住大半张脸，卡通大眼腮红和
-    // 牛仔主题冲突太明显，干脆不做眼睛嘴巴，让帽子下面是一张干净的脸
-    // （和"神秘剪影牛仔"的处理方式一致，比硬凑五官更耐看）
-
-    // 手臂：肩点比躯干肩宽略靠外，留出手臂摆动的空间，避免贴着身体显得挤成一团；
-    // 手掌从嫩绿改成深棕皮手套色，去掉"植物手"的突兀感
-    const makeArm = (x: number) => {
-      const g = new THREE.Group();
-      g.position.set(x, 1.0, 0);
-      add(g, sph(0.22, 8, 6), pod, 0, 0, 0, 0.1);
-      add(g, new THREE.CylinderGeometry(0.17, 0.2, 0.72, 8), pod, 0, -0.36, 0, 0.1);
-      add(g, sph(0.2, 8, 6), leatherDk, 0, -0.74, 0, 0.12);
-      this.upper.add(g);
-      return g;
-    };
-    this.armL = makeArm(-0.72);
-    this.armR = makeArm(0.72);
-
-    const GUN_POS: [number, number, number] = [0.5, 0.85, -0.85];
-
-    // 「果实枪」：木质枪身 + 金属枪口 + 弹仓里的番茄（弹药 = 作物）
-    this.gun = new THREE.Group();
-    this.gun.position.set(...GUN_POS);
-    add(this.gun, new THREE.BoxGeometry(0.44, 0.52, 1.3), wood, 0, 0, -0.1, 0.1);
-    add(this.gun, new THREE.CylinderGeometry(0.2, 0.26, 0.9, 8), metal, 0, 0.05, -1.0, 0.1).rotation.x = Math.PI / 2;
-    add(this.gun, sph(0.3, 8, 6), tomato, 0, 0.44, -0.15, 0.1);
-    add(this.gun, new THREE.ConeGeometry(0.12, 0.2, 5), leafDk, 0, 0.74, -0.15, 0.1);
-    this.upper.add(this.gun);
-
-    // 「南瓜霰弹枪」：粗短木托 + 并排双管 + 南瓜弹仓
-    this.gunShotgun = new THREE.Group();
-    this.gunShotgun.position.set(...GUN_POS);
-    add(this.gunShotgun, new THREE.BoxGeometry(0.52, 0.56, 0.85), wood, 0, 0, 0, 0.1);
-    for (const sx of [-1, 1]) {
-      const barrel = add(this.gunShotgun, new THREE.CylinderGeometry(0.14, 0.17, 0.95, 8), metal, sx * 0.17, 0.06, -0.85, 0.08);
-      barrel.rotation.x = Math.PI / 2;
-    }
-    add(this.gunShotgun, sph(0.34, 10, 8), pumpkin, 0, 0.42, -0.1, 0.1);
-    add(this.gunShotgun, new THREE.ConeGeometry(0.11, 0.2, 5), pumpkinDk, 0, 0.72, -0.1, 0.1);
-    this.gunShotgun.visible = false;
-    this.upper.add(this.gunShotgun);
-
-    // 「西瓜炸弹」：弹弓 + 卡在皮兜上的西瓜，不再是枪的形态，呼应抛物线投掷
-    this.gunBomb = new THREE.Group();
-    this.gunBomb.position.set(...GUN_POS);
-    add(this.gunBomb, new THREE.CylinderGeometry(0.1, 0.12, 0.7, 7), wood, 0, -0.32, 0, 0.1);
-    const forkL = add(this.gunBomb, new THREE.CylinderGeometry(0.07, 0.09, 0.5, 6), wood, -0.18, 0.2, 0, 0.1);
-    forkL.rotation.z = 0.5;
-    const forkR = add(this.gunBomb, new THREE.CylinderGeometry(0.07, 0.09, 0.5, 6), wood, 0.18, 0.2, 0, 0.1);
-    forkR.rotation.z = -0.5;
-    add(this.gunBomb, sph(0.32, 10, 8), melon, 0, 0.1, -0.2, 0.1);
-    add(this.gunBomb, new THREE.ConeGeometry(0.1, 0.16, 5), melonDk, 0, 0.38, -0.2, 0.1);
-    this.gunBomb.visible = false;
-    this.upper.add(this.gunBomb);
+  private loadWeapons() {
+    (Object.keys(WEAPON_MODEL) as WeaponVisual[]).forEach((id) => {
+      gltfLoader.load(
+        WEAPON_MODEL[id],
+        (gltf) => {
+          const obj = gltf.scene;
+          obj.visible = id === this.currentWeapon;
+          obj.traverse((child) => {
+            const mesh = child as THREE.Mesh;
+            if ((mesh as any).isMesh) {
+              mesh.castShadow = true;
+            }
+          });
+          if (this.handSlot) this.handSlot.add(obj);
+          else this.body.add(obj); // 极端情况下手部挂点没找到，退化成挂在身体根节点，至少不丢模型
+          this.weaponNodes[id] = obj;
+        },
+        undefined,
+        (err) => console.error(`[Player] 武器模型加载失败: ${id}`, err),
+      );
+    });
   }
 
   spawn() {
@@ -452,50 +391,62 @@ export class Player {
     this.syncTransform();
   }
 
+  /** 淡入目标循环状态，淡出当前循环状态；状态相同则跳过 */
+  private crossTo(name: string, duration = CROSSFADE) {
+    if (this.currentLoop === name) return;
+    const next = this.actions.get(name);
+    const prev = this.actions.get(this.currentLoop);
+    if (!next) return;
+    next.reset();
+    next.setEffectiveTimeScale(1);
+    next.setEffectiveWeight(1);
+    next.play();
+    if (prev) prev.crossFadeTo(next, duration, false);
+    this.currentLoop = name;
+  }
+
+  /** 播放一次性动作（施法/落地），播完后自动淡回 resumeName 对应的常规循环 */
+  private playOneShot(name: string, timeScale = 1) {
+    const action = this.actions.get(name);
+    const prev = this.actions.get(this.currentLoop);
+    if (!action || !this.mixer) return;
+    action.reset();
+    action.setLoop(THREE.LoopOnce, 1);
+    action.clampWhenFinished = true;
+    action.timeScale = timeScale;
+    action.setEffectiveTimeScale(timeScale);
+    action.setEffectiveWeight(1);
+    action.play();
+    if (prev) prev.crossFadeTo(action, 0.08, false);
+    this.oneShot = { action, resumeName: this.currentLoop };
+  }
+
   private animate(dt: number) {
-    const moving = this.speed > 0.2;
-    this.idleT += dt;
-    if (moving) this.walkPhase += dt * (8 + this.speed * 0.9);
-    const k = 1 - Math.exp(-18 * dt);
-    const lerp = (a: number, b: number) => a + (b - a) * k;
+    if (!this.mixer) return;
+    this.mixer.update(dt);
 
-    const swing = moving ? Math.sin(this.walkPhase) * 0.75 : 0;
-    this.legL.rotation.x = lerp(this.legL.rotation.x, swing);
-    this.legR.rotation.x = lerp(this.legR.rotation.x, -swing);
-
-    // 落地挤压 / 起跳拉伸
-    if (this.grounded && !this.wasGrounded) this.squash = 1;
+    if (!this.oneShot) {
+      const justLanded = !this.wasGrounded && this.grounded;
+      if (justLanded) {
+        this.playOneShot('Jump_Land', 1.2);
+      } else if (this.dashing) {
+        this.crossTo('Dodge_Forward', 0.08);
+      } else if (!this.grounded) {
+        this.crossTo('Jump_Idle', 0.12);
+      } else if (this.speed > RUN_SPEED_THRESHOLD) {
+        this.crossTo('Running_A');
+      } else if (this.speed > 0.2) {
+        this.crossTo('Walking_A');
+      } else {
+        this.crossTo('Idle', 0.2);
+      }
+    }
     this.wasGrounded = this.grounded;
-    this.squash = Math.max(0, this.squash - dt * 5);
-    const stretch = this.grounded ? 0 : Math.min(0.14, Math.abs(this.vr) * 0.012);
-    const sy = 1 + stretch - this.squash * 0.18;
-    const sxz = 1 - stretch * 0.5 + this.squash * 0.1;
-    this.body.scale.set(sxz, sy, sxz);
 
-    // 阴影留在地面上，起跳时变小
+    // 阴影留在地面上，起跳时变小（与旧实现一致，和骨骼动画解耦）
     const air = Math.max(0, this.height - this.planet.heightAt(this.dir));
     this.shadow.position.y = 0.12 - air;
     this.shadow.scale.setScalar(1.7 / (1 + air * 0.15));
-    const bob = moving ? Math.abs(Math.sin(this.walkPhase)) * 0.22 : Math.sin(this.idleT * 2.2) * 0.04;
-    this.body.position.y = bob;
-    // 跑步时身体前倾，头比身子晚半拍摆动
-    this.upper.rotation.x = lerp(this.upper.rotation.x, moving ? -0.12 : 0) + this.recoil * 0.1;
-    this.upper.rotation.z = moving ? Math.sin(this.walkPhase) * 0.05 : 0;
-    this.head.rotation.z = moving ? Math.sin(this.walkPhase - 0.8) * 0.06 : Math.sin(this.idleT * 1.4) * 0.03;
-    this.sprout.rotation.z = Math.sin(this.idleT * 3 + 1) * 0.12 + (moving ? Math.sin(this.walkPhase) * 0.15 : 0);
-
-    // 持握姿态：双臂前举（+rotation.x 才是朝 -z 的前方），后坐随开火上抬
-    this.recoil = Math.max(0, this.recoil - dt * 8);
-    this.gun.position.z = -0.85 + this.recoil * 0.4;
-    this.gun.rotation.x = this.recoil * 0.22;
-    this.gunShotgun.position.z = this.gun.position.z;
-    this.gunShotgun.rotation.x = this.gun.rotation.x;
-    this.gunBomb.position.z = this.gun.position.z;
-    this.gunBomb.rotation.x = this.gun.rotation.x;
-    this.armR.rotation.x = 1.3 - this.recoil * 0.3;
-    this.armR.rotation.z = -0.3;
-    this.armL.rotation.x = 1.15 - this.recoil * 0.25;
-    this.armL.rotation.z = 0.5;
   }
 
   syncTransform() {
