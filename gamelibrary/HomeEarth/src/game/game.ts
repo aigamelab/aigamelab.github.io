@@ -1067,7 +1067,7 @@ export class Game {
     if (this.sworn && this.sworn !== t) this.breakSworn(this.sworn, '旧誓约已断');
     t.active = true;
     t.claimed = true;
-    t.remain = 1;
+    t.remain = TOTEM_DURATION;
     this.sworn = t;
     t.group.visible = true;
     t.arrow.remove();
