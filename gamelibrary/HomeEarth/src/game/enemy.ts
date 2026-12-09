@@ -22,12 +22,12 @@ import bowAUrl from '../assets/models/weapons/bow_A_withString.glb?url';
 export type Kind = 'bug' | 'beetle' | 'moth' | 'spitter' | 'boss' | 'boar';
 
 export const KINDS: Record<Kind, { hp: number; speed: number; radius: number; dmg: number; xp: number; scale: number; color: number; turn: number }> = {
-  bug: { hp: 17, speed: 3.4, radius: 1.1, dmg: 6, xp: 1, scale: 1, color: 0x8a5fc9, turn: 4.5 },
-  beetle: { hp: 68, speed: 2.1, radius: 1.8, dmg: 12, xp: 4, scale: 1.55, color: 0xd2703a, turn: 1.6 },
-  moth: { hp: 10, speed: 5.4, radius: 0.9, dmg: 6, xp: 2, scale: 0.9, color: 0xe86aa0, turn: 6 },
-  spitter: { hp: 24, speed: 3.0, radius: 1.1, dmg: 7, xp: 3, scale: 1, color: 0x6ac45a, turn: 3.2 },
-  boar: { hp: 58, speed: 2.8, radius: 1.5, dmg: 14, xp: 4, scale: 1.2, color: 0xc4574a, turn: 2.4 },
-  boss: { hp: 1600, speed: 2.3, radius: 3.4, dmg: 22, xp: 40, scale: 2.6, color: 0x7a3a9a, turn: 1.2 },
+  bug: { hp: 17, speed: 3.4, radius: 1.1, dmg: 6, xp: 1, scale: 0.95, color: 0x7a52d6, turn: 4.5 },
+  beetle: { hp: 68, speed: 2.1, radius: 1.8, dmg: 12, xp: 4, scale: 1.55, color: 0xcf6a2c, turn: 1.6 },
+  moth: { hp: 10, speed: 5.4, radius: 0.9, dmg: 6, xp: 2, scale: 0.85, color: 0x4fb8e8, turn: 6 },
+  spitter: { hp: 24, speed: 3.0, radius: 1.1, dmg: 7, xp: 3, scale: 1.05, color: 0x3ddc6e, turn: 3.2 },
+  boar: { hp: 58, speed: 2.8, radius: 1.5, dmg: 14, xp: 4, scale: 1.35, color: 0xb33a2e, turn: 2.4 },
+  boss: { hp: 1600, speed: 2.3, radius: 3.4, dmg: 22, xp: 40, scale: 2.8, color: 0x5c1030, turn: 1.2 },
 };
 
 /**
@@ -109,6 +109,8 @@ export interface Enemy {
   currentLoop: string;
   /** 正在播放的一次性动作（攻击/受击/死亡），非空时动画层暂停常规状态切换 */
   oneShot: { action: THREE.AnimationAction; resumeName: string } | null;
+  /** 脚下阴影（几何逐实例 clone，贴地用，见 conformShadowToTerrain） */
+  shadow: THREE.Mesh;
 }
 
 /** 设置全部材质的自发光（受击泛白 / 精英怪金光） */
@@ -363,13 +365,14 @@ export function attachEnemyModel(e: Enemy) {
     .catch((err) => console.error('[Enemy] 模型加载失败', e.kind, err));
 }
 
-export function buildEnemy(kind: Kind): Pick<Enemy, 'group' | 'inner' | 'mat' | 'mats' | 'tele' | 'mixer' | 'actions' | 'currentLoop' | 'oneShot' | 'prevState'> {
+export function buildEnemy(kind: Kind): Pick<Enemy, 'group' | 'inner' | 'mat' | 'mats' | 'tele' | 'mixer' | 'actions' | 'currentLoop' | 'oneShot' | 'prevState' | 'shadow'> {
   const def = KINDS[kind];
   const group = new THREE.Group();
   const inner = new THREE.Group();
   group.add(inner);
   group.scale.setScalar(def.scale);
-  group.add(blobShadow((def.radius * 1.1) / def.scale));
+  const shadow = blobShadow((def.radius * 1.1) / def.scale);
+  group.add(shadow);
 
   // 占位材质：模型异步加载完成前，spawn() 里的精英染色 / 每帧的季节染色都先作用在它身上
   const placeholder = new THREE.MeshStandardMaterial({ color: def.color });
@@ -389,5 +392,5 @@ export function buildEnemy(kind: Kind): Pick<Enemy, 'group' | 'inner' | 'mat' | 
     tele.renderOrder = 2;
     group.add(tele);
   }
-  return { group, inner, mat: placeholder, mats: [placeholder], tele, mixer: null, actions: new Map(), currentLoop: 'Idle', oneShot: null, prevState: 0 };
+  return { group, inner, mat: placeholder, mats: [placeholder], tele, mixer: null, actions: new Map(), currentLoop: 'Idle', oneShot: null, prevState: 0, shadow };
 }

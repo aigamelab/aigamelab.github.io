@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Planet, PLANET_R } from '../planet/terrain';
-import { blobShadow } from '../game/fx';
+import { blobShadow, conformShadowToTerrain } from '../game/fx';
 
 // 模型统一走 ES import（而不是 public/ 静态路径）：配合 vite.config.ts 里的
 // assetsInlineLimit，构建时会被编码成 base64 内嵌进 JS，dev/普通 build/
@@ -35,6 +35,11 @@ const TARGET_HEIGHT = 3.4;
 // 高于此速度视为"跑"，用 Running_A；介于 0.2~此值之间用 Walking_A
 const RUN_SPEED_THRESHOLD = WALK * 1.05;
 const CROSSFADE = 0.15;
+// Walking_A / Running_A 原速（timeScale=1）播放时对应的位移速度基准：
+// 默认无加速/减速 buff 时走路正好是 WALK，冲刺正好是 WALK*SPRINT，这两个
+// 基准点经过人工对照确认脚步落点和位移不打滑；其余速度按比例缩放播放倍速。
+const WALK_ANIM_REF_SPEED = WALK;
+const RUN_ANIM_REF_SPEED = WALK * SPRINT;
 
 const _right = new THREE.Vector3();
 const _move = new THREE.Vector3();
@@ -393,6 +398,8 @@ export class Player {
 
     this.animate(dt);
     this.syncTransform();
+    // 阴影贴地要用当前帧刚更新好的 group 世界矩阵，所以放在 syncTransform() 之后
+    conformShadowToTerrain(this.shadow, (d) => this.planet.heightAt(d));
   }
 
   /** 淡入目标循环状态，淡出当前循环状态；状态相同则跳过 */
@@ -407,6 +414,21 @@ export class Player {
     next.play();
     if (prev) prev.crossFadeTo(next, duration, false);
     this.currentLoop = name;
+  }
+
+  /**
+   * 按当前帧的实际位移速度动态缩放循环动作的播放倍速，让脚步节奏跟位移同步。
+   * crossTo() 只在「切换状态那一帧」把倍速重置成 1，之后哪怕原地停留在同一个
+   * 循环状态（Walking_A/Running_A），this.speed 也会因为 speedMul（升级）/
+   * terrainMul（沼泽等减速地形）/ sprint 持续变化——不逐帧同步就会出现角色
+   * 位移变慢/变快但脚步还按固定节奏播放，看起来像在滑步。refSpeed 是该循环
+   * 动作「原速播放（timeScale=1）时视觉上不打滑」对应的位移速度基准。
+   */
+  private syncLoopTimeScale(refSpeed: number) {
+    const action = this.actions.get(this.currentLoop);
+    if (!action || refSpeed <= 0) return;
+    const scale = THREE.MathUtils.clamp(this.speed / refSpeed, 0.5, 2.2);
+    action.setEffectiveTimeScale(scale);
   }
 
   /** 播放一次性动作（施法/落地），播完后自动淡回 resumeName 对应的常规循环 */
@@ -439,8 +461,10 @@ export class Player {
         this.crossTo('Jump_Idle', 0.12);
       } else if (this.speed > RUN_SPEED_THRESHOLD) {
         this.crossTo('Running_A');
+        this.syncLoopTimeScale(RUN_ANIM_REF_SPEED);
       } else if (this.speed > 0.2) {
         this.crossTo('Walking_A');
+        this.syncLoopTimeScale(WALK_ANIM_REF_SPEED);
       } else {
         this.crossTo('Idle', 0.2);
       }

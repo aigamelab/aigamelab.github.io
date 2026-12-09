@@ -57,11 +57,10 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _n = new THREE.Vector3();
 const _c = new THREE.Color();
 
-const shGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
+const shGeo = new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2);
 
-/** 中心深、边缘透明的径向渐变贴图：阴影是贴死的扁平圆盘，不会逐点贴合
- * 坡地起伏，坡度大的地方圆盘边缘必然和地形穿插；硬边实色会让这种穿插
- * 看起来像「阴影和地形重叠」，边缘淡出到全透明后同样的穿插就不扎眼了。*/
+/** 中心深、边缘透明的径向渐变贴图，配合 conformShadowToTerrain 做的逐顶点
+ * 贴地，进一步柔化贴合时残留的细碎锯齿。*/
 function radialAlphaTexture(): THREE.CanvasTexture {
   const size = 64;
   const canvas = document.createElement('canvas');
@@ -84,13 +83,49 @@ const shMat = new THREE.MeshBasicMaterial({
   alphaMap: radialAlphaTexture(),
 });
 
-/** 脚下软阴影（共享几何和材质，几乎零开销），让角色和敌人「站」在地上 */
+/** 脚下软阴影（材质共享，几何逐实例 clone——每只怪的阴影要贴合各自脚下的
+ * 坡度，顶点高度互不相同，没法再共用同一份几何缓冲），让角色和敌人「站」在地上 */
 export function blobShadow(radius: number): THREE.Mesh {
-  const m = new THREE.Mesh(shGeo, shMat);
+  const m = new THREE.Mesh(shGeo.clone(), shMat);
   m.scale.setScalar(radius);
   m.position.y = 0.2;
   m.renderOrder = 1;
   return m;
+}
+
+const _shCenter = new THREE.Vector3();
+const _shVert = new THREE.Vector3();
+
+/**
+ * 让脚下阴影贴合局部地形坡度：之前阴影是一块与脚下采样点相切的刚性平面，
+ * 只认一个点的高度，完全不管周围地形起伏——站在坡地上时，上坡一侧地形比
+ * 这块平面高，会把阴影戳穿出带尖角的硬边多边形；下坡一侧地形比平面低，
+ * 阴影又会悬空脱节，两种情况叠在一起就是「阴影和地形重叠」。
+ * 这里逐顶点把本地 (x,0,z) 换算成世界方向采样 heightAt，按与圆心的高度差
+ * 抬高/压低该顶点，阴影网格本身就跟着坡度起伏，不再是一块死平面。
+ * 每个阴影实例的集合体都已在 blobShadow() 里各自 clone，互不影响。
+ */
+export function conformShadowToTerrain(mesh: THREE.Mesh, heightAt: (d: THREE.Vector3) => number) {
+  mesh.updateWorldMatrix(true, false);
+  const geo = mesh.geometry as THREE.BufferGeometry;
+  const pos = geo.attributes.position as THREE.BufferAttribute;
+  _shCenter.set(0, 0, 0);
+  mesh.localToWorld(_shCenter);
+  const centerH = heightAt(_shCenter.normalize());
+  const count = pos.count;
+  for (let i = 0; i < count; i++) {
+    const lx = pos.getX(i);
+    const lz = pos.getZ(i);
+    if (lx === 0 && lz === 0) {
+      pos.setY(i, 0);
+      continue;
+    }
+    _shVert.set(lx, 0, lz);
+    mesh.localToWorld(_shVert);
+    const h = heightAt(_shVert.normalize());
+    pos.setY(i, h - centerH);
+  }
+  pos.needsUpdate = true;
 }
 
 /** 单个 InstancedMesh 的「每帧重填」池，用于子弹/经验球/粒子 */

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { Planet, PLANET_R } from '../planet/terrain';
 import { Player, DASH_COOLDOWN } from '../player/player';
 import { rotateAlong, tangentToward, orient, dist, randomTangent } from './sphere';
-import { InstPool, Particles, blobShadow, crystalGeometry, heartGeometry } from './fx';
+import { InstPool, Particles, blobShadow, conformShadowToTerrain, crystalGeometry, heartGeometry } from './fx';
 import { Drape } from './drape';
 import { load, save } from '../storage';
 import { Enemy, Kind, KINDS, buildEnemy, setGlow, attachEnemyModel, animateEnemy, killEnemyAnim } from './enemy';
@@ -1342,6 +1342,7 @@ export class Game {
         if (i >= 0) this.enemies.splice(i, 1);
         this.scene.remove(this.boss.group);
         this.boss.mats.forEach((m) => m.dispose());
+        this.boss.shadow.geometry.dispose();
       }
       this.boss = null;
       this.finaleBoss = this.spawn(false, true);
@@ -1414,6 +1415,7 @@ export class Game {
     const darkOnly = !boss && !elite && ang === undefined;
     if (!this.place(e, ang, rad, darkOnly)) {
       e.mats.forEach((m) => m.dispose());
+      e.shadow.geometry.dispose();
       return null;
     }
     // 出生朝向：正对玩家，玩家第一眼就能判断该绕哪一侧
@@ -1682,6 +1684,7 @@ export class Game {
     e.wet = this.planet.lastFall > 0.3 || gh < 0.15;
     e.group.position.copy(e.dir).multiplyScalar(R + Math.max(gh, -0.15));
     orient(e.group, e.dir, e.tan);
+    conformShadowToTerrain(e.shadow, (d) => this.planet.heightAt(d));
     // 背光面变暗：暗面爬来的怪在明暗交界线上会从黑影里显出轮廓
     const ndl = e.dir.dot(this.sun);
     e.lit += (Math.min(1, Math.max(0, ndl * 1.6 + 0.45)) - e.lit) * Math.min(1, dt * 3);
@@ -2232,6 +2235,7 @@ export class Game {
         this.scene.remove(d.e.group);
         d.e.mats.forEach((m) => m.dispose());
         d.e.tele?.geometry.dispose();
+        d.e.shadow.geometry.dispose();
         this.dying[i] = this.dying[this.dying.length - 1];
         this.dying.pop();
       }
@@ -2321,10 +2325,12 @@ export class Game {
     group.add(inner);
     const bc = makeBeacon(0xffd54a, '#d8a91a', '宝', 26);
     group.add(bc.group);
-    group.add(blobShadow(2.6));
+    const chestShadow = blobShadow(2.6);
+    group.add(chestShadow);
 
     group.position.copy(dir).multiplyScalar(R + this.planet.heightAt(dir) - 0.05);
     orient(group, dir, tan);
+    conformShadowToTerrain(chestShadow, (d) => this.planet.heightAt(d));
     this.scene.add(group);
     this.world(dir, 2, _sp);
     this.fx.ring(_sp, 0xffd54a, 22, 12, 0.26, 0.5);
