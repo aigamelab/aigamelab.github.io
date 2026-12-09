@@ -294,6 +294,9 @@ export function attachEnemyModel(e: Enemy) {
 
       const root = SkeletonUtils.clone(tpl.scene) as THREE.Object3D;
       root.scale.setScalar(tpl.scale);
+      // 同 player.ts：KayKit 骨骼模型本地正面是 +Z，和 orient() 约定的 -Z 相反，
+      // 转回来修正朝向，否则敌人也会一直背对着移动方向走。
+      root.rotation.y = Math.PI;
       const box = new THREE.Box3().setFromObject(root);
       root.position.y -= box.min.y;
 

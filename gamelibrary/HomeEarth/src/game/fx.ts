@@ -58,9 +58,30 @@ const _n = new THREE.Vector3();
 const _c = new THREE.Color();
 
 const shGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
+
+/** 中心深、边缘透明的径向渐变贴图：阴影是贴死的扁平圆盘，不会逐点贴合
+ * 坡地起伏，坡度大的地方圆盘边缘必然和地形穿插；硬边实色会让这种穿插
+ * 看起来像「阴影和地形重叠」，边缘淡出到全透明后同样的穿插就不扎眼了。*/
+function radialAlphaTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.55, 'rgba(255,255,255,0.85)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const shMat = new THREE.MeshBasicMaterial({
-  color: 0x0b1020, transparent: true, opacity: 0.32, depthWrite: false,
-  polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+  color: 0x0b1020, transparent: true, opacity: 0.4, depthWrite: false,
+  polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
+  alphaMap: radialAlphaTexture(),
 });
 
 /** 脚下软阴影（共享几何和材质，几乎零开销），让角色和敌人「站」在地上 */

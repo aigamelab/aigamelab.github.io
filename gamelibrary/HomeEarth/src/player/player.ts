@@ -155,6 +155,10 @@ export class Player {
         box.getSize(size);
         const scale = size.y > 0 ? TARGET_HEIGHT / size.y : 1;
         root.scale.setScalar(scale);
+        // KayKit 骨骼模型自身朝向是本地 +Z（膝盖/肘部 IK 目标点骨骼数据可验证），
+        // 而 syncTransform()/sphere.ts 的 orient() 统一约定「正面是 -Z」（和图腾/
+        // 宝箱等纯程序化模型共用这套约定），两者正反 180°，这里转回来修正朝向。
+        root.rotation.y = Math.PI;
         const box2 = new THREE.Box3().setFromObject(root);
         root.position.y -= box2.min.y;
 
