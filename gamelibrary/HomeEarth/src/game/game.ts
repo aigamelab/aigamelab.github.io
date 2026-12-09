@@ -8,8 +8,8 @@ import { load, save } from '../storage';
 import { Enemy, Kind, KINDS, buildEnemy, setGlow, attachEnemyModel, animateEnemy, killEnemyAnim } from './enemy';
 import { sfx } from './sfx';
 import {
-  Totem, TotemKind, TOTEM_DEF, TOTEM_DURATION, TOTEM_RADIUS, MERIDIAN_VULN, MERIDIAN_SPEED, MERIDIAN_ANG, MERIDIAN_REACH, MERIDIAN_SAFE,
-  buildTotem, buildMeridian, makeBeacon,
+  Totem, TotemKind, TOTEM_DEF, TOTEM_DURATION, TOTEM_RADIUS, MERIDIAN_REACH,
+  buildTotem, makeBeacon,
 } from './totem';
 import type { Weather } from '../weather';
 
@@ -334,6 +334,14 @@ function loadMeta(): MetaSave {
 
 type State = 'menu' | 'play' | 'dead' | 'won';
 
+/** 顶部队列里的一项：等级升级 / 宝箱契约 需要玩家三选一，徽章只是自动播放的展示 */
+interface PickItem {
+  label: string;
+  mode: 'level' | 'contract' | 'badge';
+  /** mode === 'badge' 时，对应的季节下标 */
+  season?: number;
+}
+
 const $ = (id: string) => document.getElementById(id)!;
 
 /** 倍率 → 「×1.25」；卡面用它把成长写成看得见的数 */
@@ -373,10 +381,8 @@ export class Game {
 
   private buffs: Record<TotemKind, number> = { heal: 0, power: 0, range: 0, thunder: 0, frost: 0, zone: 0 };
   private totems: Totem[] = [];
-  /** 当前已立誓的图腾（全场只有一个），它的经线就是玩家的风险带 */
+  /** 当前已立誓的图腾（全场只有一个） */
   private sworn: Totem | null = null;
-  /** 玩家是否踩在誓约经线上 */
-  private onMeridian = false;
   private totemCd = 12;
   private thunderCd = 0;
   private auraT = 0;
@@ -425,8 +431,8 @@ export class Game {
   private fireCd = 0.2;
   private spawnAcc = 0;
   private invuln = 0;
-  /** 待选的升级队列（标题）；队首正在展示 */
-  private queue: string[] = [];
+  /** 顶部展示队列：升级 / 契约 / 徽章依次排队展示，队首正在展示 */
+  private queue: PickItem[] = [];
   private picking = false;
   private pickReady = false;
   private shuffleT = 0;
@@ -435,8 +441,6 @@ export class Game {
   private aimT = new THREE.Vector3();
   private counts: Record<string, number> = {};
   private choices: Upgrade[] = [];
-  /** 当前三选一的来源：等级升级 / 宝箱契约 */
-  private pickMode: 'level' | 'contract' = 'level';
   /** 契约带来的承伤倍率（宝箱代价），由 CONTRACTS 直接改 */
   takenMul = 1;
   /** 本局天敌主题：决定怪群构成，也让 counter 卡有明确指向 */
@@ -820,17 +824,15 @@ export class Game {
     this.invuln = Math.max(0, this.invuln - dt);
     this.comboT -= dt;
     if (this.comboT <= 0) this.combo = 0;
-    // 先算图腾/誓约经线，本帧的移速与提示立即生效，不滞后一帧
+    // 先算图腾，本帧的移速与提示立即生效，不滞后一帧
     this.totemStep(dt);
-    p.speedMul = this.s.speed * (this.onMeridian ? MERIDIAN_SPEED : 1);
+    p.speedMul = this.s.speed;
     // 地形影响：河流/浅水减速，高地射程 +25%
     const gh = this.planet.heightAt(p.dir);
     const wet = this.planet.lastFall > 0.3 || gh < 0.15;
     p.terrainMul = wet ? 0.62 : 1;
     this.high = gh > 4.2;
-    this.terrainTag = this.onMeridian
-      ? '誓约经线：移速 +25% · 承伤 +30%'
-      : wet ? '涉水：移动减速' : this.high ? '高地：射程 +25%' : '';
+    this.terrainTag = wet ? '涉水：移动减速' : this.high ? '高地：射程 +25%' : '';
     if (wet && p.speed > 1) {
       this.wetT -= dt;
       if (this.wetT <= 0) {
@@ -898,7 +900,6 @@ export class Game {
       this.spawnTotem(bad);
     }
     for (const k of Object.keys(this.buffs) as TotemKind[]) this.buffs[k] = 0;
-    this.onMeridian = false;
     for (let i = this.totems.length - 1; i >= 0; i--) {
       const t = this.totems[i];
       t.t += dt;
@@ -961,7 +962,6 @@ export class Game {
         (t.beam.children[0] as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>).material.opacity = t.inside ? 0.25 : 0.55;
         t.badge.visible = !t.inside;
         t.group.visible = t.remain > 6 || Math.floor(t.t * 6) % 2 === 0;
-        if (t.lathe) t.lathe.tick(t.t);
         if (t.inside) this.buffs[t.kind] = Math.max(this.buffs[t.kind], t.remain);
         // 誓约范围：从图腾算起半个球面。超出即誓约失效
         if (dist(t.dir, p.dir) > MERIDIAN_REACH) {
@@ -976,12 +976,6 @@ export class Game {
           this.breakSworn(t, '誓约到点了，图腾消散');
           this.removeTotem(i);
           continue;
-        }
-        // 站到自己誓约经线上：移动加快，但挨打更疼。
-        // 图腾脚下一圈是安全的（圈里站桩有收益），经线的风险只从 8 米外开始计。
-        // 判定轴必须取渲染出的那条大圆的轴，否则「看着在线上」和「被算在线上」会错开
-        if (t.lathe && !t.inside && dist(t.dir, p.dir) > MERIDIAN_SAFE) {
-          if (Math.abs(p.dir.dot(t.lathe.axis)) < MERIDIAN_ANG) this.onMeridian = true;
         }
       }
       (t.ring.material as THREE.MeshBasicMaterial).opacity = t.inside ? 0.95 : 0.5 + Math.sin(t.t * 4) * 0.2;
@@ -1023,7 +1017,7 @@ export class Game {
     const zone = force === 'zone';
     this.totems.push({
       kind, dir, tan, ...b, life: zone ? 60 : 40, t: 0, active: zone, remain: zone ? ZONE_NEED : 0,
-      inside: false, arrow, sparkT: 0, claimed: false, lathe: null,
+      inside: false, arrow, sparkT: 0, claimed: false,
     });
     // 刷出时：全屏提示 + 音效 + 地面扩散冲击环，不会错过
     if (!zone) {
@@ -1038,30 +1032,22 @@ export class Game {
   private removeTotem(i: number) {
     const t = this.totems[i];
     if (this.sworn === t) this.sworn = null;
-    if (t.lathe) this.scene.remove(t.lathe.group);
     this.scene.remove(t.group);
     t.arrow.remove();
     t.prog.dispose();
     this.totems.splice(i, 1);
   }
 
-  /** 解除旧誓约：收回经线，把图腾变回「待占领」的雕像 */
+  /** 解除旧誓约：把图腾变回「待占领」的雕像 */
   private breakSworn(t: Totem, msg: string) {
     if (this.sworn !== t) return;
     this.sworn = null;
     t.claimed = false;
     t.active = false;
-    if (t.lathe) {
-      this.scene.remove(t.lathe.group);
-      t.lathe = null;
-    }
     this.toast(msg, '#7a7f9a');
   }
 
-  /**
-   * 立誓：全场只能有一个誓约。占领后图腾不限时生效，但会拉出一条穿过自己的经线，
-   * 站在线上移速 +25% / 承伤 +30%。新誓约会顶掉旧的——这就是代价。
-   */
+  /** 立誓：全场只能有一个誓约。占领后图腾不限时生效。新誓约会顶掉旧的。 */
   private activateTotem(t: Totem) {
     const def = TOTEM_DEF[t.kind];
     if (this.sworn && this.sworn !== t) this.breakSworn(this.sworn, '旧誓约已断');
@@ -1072,17 +1058,12 @@ export class Game {
     t.group.visible = true;
     t.arrow.remove();
 
-    // 经线：穿过图腾与玩家的那条大圆色带，所以立誓当下玩家正站在线上
-    const lathe = buildMeridian(this.planet, t.dir, R, def.color, 2.6, this.p.dir);
-    this.scene.add(lathe.group);
-    t.lathe = lathe;
-
     this.world(t.dir, 2.5, _sp);
     this.fx.burst(_sp, def.color, 28, 12, 0.4, 0.8);
     this.fx.ring(_sp, def.color, 26, 15, 0.3, 0.6);
     this.shake = Math.max(this.shake, 0.3);
     sfx.totem();
-    this.toast(`已立誓：${def.name} · ${def.desc}｜经线加速、但承伤 +30%`, def.css);
+    this.toast(`已立誓：${def.name} · ${def.desc}`, def.css);
   }
 
   /** 开局抽一次天敌主题：这一局该怕什么、该先捡哪张卡，都在这里说清楚 */
@@ -1320,7 +1301,8 @@ export class Game {
     if (crossed > this.seasonIdx) {
       for (let s = this.seasonIdx; s < crossed; s++) {
         this.badges[s] = true;
-        this.toast(`${SEASON_NAMES[s]}季徽章 · 获得`, SEASON_TOAST_CSS[s]);
+        // 不再只是一条 toast：把徽章塞进顶部展示队列，复用升级卡样式自动播放一遍
+        this.queue.push({ label: `${SEASON_NAMES[s]}季徽章`, mode: 'badge', season: s });
       }
       this.seasonIdx = crossed;
       // 换季是个容易被战斗淹没的时刻：专门给一次全屏闪光 + 震屏 + 独立音效，
@@ -1331,6 +1313,7 @@ export class Game {
       this.elFlash.classList.remove('on');
       void this.elFlash.offsetWidth;
       this.elFlash.classList.add('on');
+      this.showNext();
     }
     // 终局：守夜之夜。集满四季徽章才会刷出最后一只 Boss，打倒它就赢下这一局
     if (!this.finale && this.badges.every(Boolean)) {
@@ -2139,11 +2122,18 @@ export class Game {
 
   // ── 击杀结算
   private reap() {
+    // 大招清场时一帧内会死一大片敌人：连杀横幅/白闪每杀一个都触发一次强制重排
+    // (offsetWidth) 纯属浪费——同一帧里的中间状态根本来不及上屏，玩家只会看到
+    // 循环结束后的最终结果。这里只记账，等循环跑完再统一渲染一次。
+    let anyKill = false;
+    let anyBig = false;
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
       if (e.hp > 0) continue;
       const big = e.elite || e.kind === 'boss';
       const isBoss = e.kind === 'boss';
+      anyKill = true;
+      anyBig = anyBig || big;
       this.kills++;
       this.addFury(isBoss ? 45 : e.elite ? 12 : e.kind === 'beetle' || e.kind === 'boar' ? 3.2 : 2, dist(e.dir, this.p.dir));
       this.world(e.dir, 1.2, _sp);
@@ -2158,7 +2148,8 @@ export class Game {
       this.hitStop = Math.max(this.hitStop, isBoss ? 0.34 : e.elite ? 0.17 : 0.055);
       this.kick = Math.max(this.kick, isBoss ? 2 : e.elite ? 1.4 : 0.7);
       sfx.kill(this.combo);
-      this.killFeedback(big);
+      this.streak++;
+      this.streakT = 1.15;
       const n = isBoss ? 12 : e.elite ? 5 : 1;
       for (let k = 0; k < n; k++) this.dropGem(e.dir, big ? e.xp / n : e.xp, false);
       if (big || Math.random() < 0.06) this.dropGem(e.dir, 0, true);
@@ -2188,12 +2179,13 @@ export class Game {
       this.enemies[i] = this.enemies[this.enemies.length - 1];
       this.enemies.pop();
     }
+    // 整帧只渲染一次最终结果，而不是每杀一个敌人就强制重排一次
+    if (anyKill) this.killFeedback(anyBig);
   }
 
-  /** 连杀横幅 + 精英/Boss 击杀时的全屏白闪 */
+  /** 连杀横幅 + 精英/Boss 击杀时的全屏白闪：每帧最多调用一次，按这一帧里的
+   * 最终连杀数 / 是否出现过大型击杀来渲染，避免同一帧内逐个击杀反复强制重排 */
   private killFeedback(big: boolean) {
-    this.streak++;
-    this.streakT = 1.15;
     const n = this.streak;
     if (big) {
       this.elKFlash.classList.remove('on');
@@ -2361,8 +2353,7 @@ export class Game {
     this.shake = Math.max(this.shake, 0.4);
     sfx.totem();
     this.toast('宝箱：三份契约，选一份承担', '#d8a91a');
-    this.queue.push('宝箱契约');
-    this.pickMode = 'contract';
+    this.queue.push({ label: '宝箱契约', mode: 'contract' });
     this.showNext();
   }
 
@@ -2451,8 +2442,6 @@ export class Game {
   }
 
   private hurt(d: number) {
-    // 站在自己誓约的经线上：承受的伤害 +30%；契约代价再乘一层
-    if (this.onMeridian) d *= MERIDIAN_VULN;
     d *= this.takenMul;
     this.hp -= d;
     this.invuln = 0.9;
@@ -2473,7 +2462,7 @@ export class Game {
     while (this.xp >= this.need) {
       this.xp -= this.need;
       this.level++;
-      this.queue.push(`升级 Lv ${this.level}`);
+      this.queue.push({ label: `升级 Lv ${this.level}`, mode: 'level' });
       up = true;
     }
     if (up && this.state === 'play') {
@@ -2489,17 +2478,23 @@ export class Game {
     }
   }
 
-  // ── 升级卡队列：不暂停游戏，一次展示一组 3 选 1，选完自动翻出下一组
+  // ── 顶部展示队列：升级 / 契约需要三选一，选完自动翻出下一组；徽章只是自动播放的展示，不打断、不用选
   private showNext() {
     if (this.picking || this.state !== 'play') return;
     while (this.queue.length) {
-      const contract = this.pickMode === 'contract';
+      const item = this.queue[0];
+      if (item.mode === 'badge') {
+        this.picking = true;
+        this.pickReady = false;
+        this.renderBadgeCard(item);
+        return;
+      }
+      const contract = item.mode === 'contract';
       const pool = (contract ? CONTRACTS : UPGRADES).filter((u) => (this.counts[u.id] ?? 0) < u.max);
       if (!pool.length) {
         // 该池子满了：契约折算回血，升级直接跳过
         this.queue.shift();
         if (contract) this.hp = Math.min(this.s.maxHp, this.hp + this.s.maxHp * 0.2);
-        this.pickMode = 'level';
         continue;
       }
       this.choices = contract ? this.rollContract(pool) : this.rollLevel(pool);
@@ -2576,9 +2571,9 @@ export class Game {
   private renderPicker() {
     window.clearInterval(this.shuffleT);
     const extra = this.queue.length - 1;
-    const contract = this.pickMode === 'contract';
+    const contract = this.queue[0].mode === 'contract';
     this.elPicker.innerHTML =
-      `<div class="pk-head"><b>${this.queue[0]}</b>${extra > 0 ? `<em>还有 ${extra} 次待选</em>` : ''}<span>${contract ? '每份契约都有代价，只能选一份' : '点击卡片或按 1 / 2 / 3 · 游戏不暂停'}</span></div><div class="pk-cards">` +
+      `<div class="pk-head"><b>${this.queue[0].label}</b>${extra > 0 ? `<em>还有 ${extra} 次待选</em>` : ''}<span>${contract ? '每份契约都有代价，只能选一份' : '点击卡片或按 1 / 2 / 3 · 游戏不暂停'}</span></div><div class="pk-cards">` +
       this.choices.map((_, i) => `<button class="pk shuf fa${contract ? ' pact' : ''}" data-i="${i}"><span class="pk-key">${i + 1}</span><div class="pk-face"></div></button>`).join('') +
       '</div>';
     const btns = Array.from(this.elPicker.querySelectorAll<HTMLButtonElement>('.pk'));
@@ -2618,19 +2613,43 @@ export class Game {
     this.shuffleT = window.setInterval(tick, 70);
   }
 
+  /** 徽章展示：复用升级卡的卡片外观，但只有一张、不用选，定格一会儿后自动飞走继续下一项 */
+  private renderBadgeCard(item: PickItem) {
+    window.clearInterval(this.shuffleT);
+    window.clearTimeout(this.nextT);
+    const s = item.season ?? 0;
+    const col = SEASON_TOAST_CSS[s];
+    const extra = this.queue.length - 1;
+    this.elPicker.innerHTML =
+      `<div class="pk-head"><b>${item.label}</b>${extra > 0 ? `<em>还有 ${extra} 项</em>` : ''}<span>完整撑过一季，自动点亮 · 无需选择</span></div><div class="pk-cards">` +
+      `<div class="pk badge lock" style="--bc:${col}"><i style="background:${col}">${SEASON_NAMES[s]}</i><b>${item.label}</b><small>撑过了这一季，继续守住家园</small><em>已点亮</em></div>` +
+      '</div>';
+    this.elPicker.classList.add('show');
+    sfx.lock();
+    this.nextT = window.setTimeout(() => {
+      const card = this.elPicker.querySelector('.badge');
+      card?.classList.add('chosen');
+      this.nextT = window.setTimeout(() => {
+        this.queue.shift();
+        this.picking = false;
+        this.showNext();
+      }, 320);
+    }, 1200);
+  }
+
   private choose(i: number) {
     if (!this.pickReady || this.state !== 'play') return;
     const u = this.choices[i];
     if (!u) return;
     this.pickReady = false;
     const had = this.counts[u.id] ?? 0;
+    const contract = this.queue[0].mode === 'contract';
     u.apply(this);
     this.counts[u.id] = had + 1;
-    if (this.pickMode === 'level') this.upPicks++;
+    if (!contract) this.upPicks++;
     this.queue.shift();
-    if (this.pickMode === 'contract') {
+    if (contract) {
       this.toast(`契约生效：${u.name}｜${u.cost ? '代价 ' + u.cost : ''}`, u.color);
-      this.pickMode = 'level';
     } else if (u.tag === 'counter' && had === 0) {
       // 第一次拿到解法卡，直接说清楚它改了哪条规则，而不是让玩家自己去猜
       const say: Record<string, string> = {

@@ -37,8 +37,6 @@ export interface Totem {
   sparkT: number;
   /** 是否已被玩家立誓占领（全场只能有一个） */
   claimed: boolean;
-  /** 誓约经线：贴地色带，只在被占领时创建 */
-  lathe: Meridian | null;
 }
 
 /** 誓约生效半径（世界距离）：走出这个距离誓约自动解除，图腾消失
@@ -49,14 +47,6 @@ export const MERIDIAN_REACH = 68;
 export const TOTEM_DURATION = 45;
 /** 生效半径 */
 export const TOTEM_RADIUS = 3.6;
-/** 站在誓约经线上：受到的伤害倍率 */
-export const MERIDIAN_VULN = 1.3;
-/** 站在誓约经线上：移动速度倍率（跑得快，所以更容易沿途挨打） */
-export const MERIDIAN_SPEED = 1.25;
-/** 判定是否踩线的角宽（弧度），对应色带半宽 1.6 + 光晕 */
-export const MERIDIAN_ANG = 0.095;
-/** 图腾脚下这段经线不算风险（世界距离），同步翻倍 */
-export const MERIDIAN_SAFE = 16;
 
 const ink = new THREE.MeshBasicMaterial({ color: 0x1b1b2a, side: THREE.BackSide });
 
@@ -142,119 +132,6 @@ export function buildTotem(kind: TotemKind, drape: Drape): Pick<Totem, 'group' |
   group.add(mk.group);
 
   return { group, crystal, ring, disc, prog: progMat, beam: mk.beam, badge: mk.badge };
-}
-
-/**
- * 大圆转轴：同时垂直于 from 与 through，所以以它为轴转出的圆必然穿过这两点。
- * 渲染（meridianGeometry）与判定（Meridian.axis）必须共用这里的结果，
- * 否则画出来的一条线和判定用的一条线会差几十度。
- */
-export function meridianAxis(from: THREE.Vector3, through?: THREE.Vector3): THREE.Vector3 {
-  const axis = new THREE.Vector3();
-  if (through) axis.crossVectors(from, through);
-  if (!through || axis.lengthSq() < 1e-6) {
-    axis.set(0, 1, 0);
-    if (Math.abs(from.dot(axis)) > 0.95) axis.set(1, 0, 0);
-    axis.crossVectors(from, axis);
-  }
-  return axis.normalize();
-}
-
-/**
- * 誓约经线：一条穿过 from（图腾）、沿大圆铺到对跖点的贴地色带。
- * through 用来定方向——传玩家位置，色带就顺着「图腾→玩家」这条线延伸，
- * 于是玩家立誓的当下确实站在这条线上。
- * 宽 w、沿球面分段逐点按地形抬高，所以爬坡也不会穿模。
- */
-export function meridianGeometry(
-  planet: { heightAt(d: THREE.Vector3): number },
-  from: THREE.Vector3,
-  R: number,
-  w = 3.2,
-  seg = 180,
-  through?: THREE.Vector3
-): THREE.BufferGeometry {
-  const pos: number[] = [];
-  const idx: number[] = [];
-  const d = new THREE.Vector3();
-  const side = new THREE.Vector3();
-  const axis = meridianAxis(from, through);
-
-  for (let i = 0; i <= seg; i++) {
-    const a = (i / seg) * Math.PI;
-    d.copy(from).applyAxisAngle(axis, a).normalize();
-    side.crossVectors(d, axis).normalize();
-    const h = Math.max(planet.heightAt(d), -0.1);
-    // 两侧各一个顶点；宽度按世界单位换算成弧度
-    for (const s of [-1, 1]) {
-      const p2 = d
-        .clone()
-        .addScaledVector(side, (s * w * 0.5) / R)
-        .normalize()
-        .multiplyScalar(R + h + 0.14);
-      pos.push(p2.x, p2.y, p2.z);
-    }
-    if (i > 0) {
-      const b = i * 2;
-      idx.push(b - 2, b, b - 1, b - 1, b, b + 1);
-    }
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  g.computeVertexNormals();
-  return g;
-}
-
-/**
- * 誓约经线的可见实体：双层色带 + 沿经线流动的脉冲。
- * 顶点在世界坐标（相对星球中心），mesh.position 保持 (0,0,0)。
- */
-export interface Meridian {
-  group: THREE.Group;
-  /** 这条大圆的转轴：点积绝对值越小，说明角色越靠近这条线 */
-  axis: THREE.Vector3;
-  tick(t: number): void;
-}
-
-export function buildMeridian(
-  planet: { heightAt(d: THREE.Vector3): number },
-  from: THREE.Vector3,
-  R: number,
-  color: number,
-  w = 2.4,
-  through?: THREE.Vector3
-): Meridian {
-  const axis = meridianAxis(from, through);
-
-  const glowGeo = meridianGeometry(planet, from, R, w * 2.5, 220, through);
-  const glow = new THREE.Mesh(
-    glowGeo,
-    new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.14, depthWrite: false, side: THREE.DoubleSide, fog: false })
-  );
-  glow.renderOrder = 1;
-
-  const geo = meridianGeometry(planet, from, R, w, 220, through);
-  const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.62, depthWrite: false, side: THREE.DoubleSide, fog: false });
-  const core = new THREE.Mesh(geo, mat);
-  core.renderOrder = 2;
-
-  // 脉冲：一条从图腾流向对跖点的高光，提醒玩家「这条线是你的，也是你的破绽」
-  const pulseGeo = meridianGeometry(planet, from, R, w * 0.45, 220, through);
-  const pulseMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, fog: false });
-  const pulse = new THREE.Mesh(pulseGeo, pulseMat);
-  pulse.renderOrder = 3;
-
-  const group = new THREE.Group();
-  group.add(glow, core, pulse);
-  return {
-    group,
-    axis,
-    tick(t: number) {
-      mat.opacity = 0.5 + Math.sin(t * 2.4) * 0.12;
-      pulseMat.opacity = 0.22 + 0.3 * (0.5 + 0.5 * Math.sin(t * 5.5));
-    },
-  };
 }
 
 const badgeCache = new Map<string, THREE.CanvasTexture>();
