@@ -466,6 +466,7 @@ export class Game {
   private maxCombo = 0;
   private novaCd = 6;
   private nextElite = 55;
+  private lastNextHtml = '';
   private dmgNums = 0;
   private dashReady = true;
   /** 本次冲刺已经擦过的威胁：一次冲刺对同一个敌人只兑换一次 i-frame */
@@ -516,10 +517,12 @@ export class Game {
   private elHp = $('hpFill');
   private elHpText = $('hpText');
   private elXp = $('xpFill');
+  private elXpText = $('xpText');
   private elLv = $('lvText');
   private elTheme = $('themeTag');
   private elScore = $('score');
   private elSeasonWheel = [$('sw0'), $('sw1'), $('sw2'), $('sw3')];
+  private elNextTag = $('nextTag');
   private elOverlay = $('overlay');
   private elPicker = $('picker');
   private elPanel = $('panel');
@@ -1880,13 +1883,14 @@ export class Game {
     this.kick = Math.max(this.kick, crit ? 0.55 : 0.14);
   }
 
-  /** 屏幕上的飘字伤害；label 传值时改成一枚标签（如「擦身」），不显示数字 */
-  private floatNum(pos: THREE.Vector3, v: number, crit: boolean, label?: string) {
+  /** 屏幕上的飘字伤害；label 传值时改成一枚标签（如「擦身」），不显示数字；
+   *  cls 用于覆写配色（经验/回血等拾取反馈），不传时保持原有的伤害着色 */
+  private floatNum(pos: THREE.Vector3, v: number, crit: boolean, label?: string, cls?: string) {
     if (this.dmgNums > 26) return;
     _w2.copy(pos).project(this.camera);
     if (_w2.z > 1 || Math.abs(_w2.x) > 1.1 || Math.abs(_w2.y) > 1.1) return;
     const el = document.createElement('div');
-    el.className = 'dmg' + (label ? ' graze' : crit ? ' crit' : '');
+    el.className = 'dmg' + (cls ? ' ' + cls : label ? ' graze' : crit ? ' crit' : '');
     el.textContent = label ?? `${Math.max(1, Math.round(v))}`;
     el.style.left = ((_w2.x * 0.5 + 0.5) * window.innerWidth + (Math.random() - 0.5) * 24) + 'px';
     el.style.top = ((-_w2.y * 0.5 + 0.5) * window.innerHeight - 10) + 'px';
@@ -2381,12 +2385,18 @@ export class Game {
       if (!g.fly && d < pick) g.fly = true;
       if (g.fly) {
         if (d < 1.6) {
+          // 拾取点就是玩家头顶：用世界坐标算一次飘字锚点，让数字和光效出现在同一处
+          this.world(p.dir, 2.6, _sp);
           if (g.heart) {
+            const before = this.hp;
             this.hp = Math.min(this.s.maxHp, this.hp + 18);
+            const heal = Math.round(this.hp - before);
+            if (heal >= 1) this.floatNum(_sp, 0, false, `+${heal}`, 'heal');
             this.fx.burst(this.world(p.dir, 2.5, _w2), 0xff5d73, 12, 6, 0.3, 0.6);
             sfx.heal();
           } else {
             sfx.gem(this.kills);
+            this.floatNum(_sp, 0, false, `+${g.val}`, 'gem');
             this.addXp(g.val);
             this.xpHitT = this.time;
             this.fx.burst(this.world(p.dir, 2.4, _w2), g.col, 5, 5, 0.18, 0.35);
@@ -2717,10 +2727,12 @@ export class Game {
   }
 
   private hud() {
+    const bs = this.boss && this.boss.hp > 0 ? this.boss : null;
     this.elHp.style.width = Math.max(0, (this.hp / this.s.maxHp) * 100) + '%';
     this.elHpText.textContent = `${Math.ceil(Math.max(0, this.hp))} / ${Math.round(this.s.maxHp)}`;
     this.elXp.style.width = (this.xp / this.need) * 100 + '%';
     this.elXp.classList.toggle('hit', this.time - this.xpHitT < 0.12);
+    this.elXpText.textContent = `${this.xp} / ${this.need}`;
     this.elLv.textContent = 'Lv ' + this.level;
     // 天敌常驻在等级下面：玩家随时能确认这一局该防谁、解法卡是哪张
     if (this.themeTold) {
@@ -2741,6 +2753,7 @@ export class Game {
       this.elSeasonWheel[i].classList.toggle('got', this.badges[i]);
       this.elSeasonWheel[i].classList.toggle('cur', i === this.season);
     }
+    this.nextTagHud(!!bs);
     this.totemArrows();
     this.radar();
     let html = '';
@@ -2757,11 +2770,36 @@ export class Game {
     const cd = this.p.dashCd / (DASH_COOLDOWN * this.p.dashCdMul);
     this.elDashFill.style.height = cd * 100 + '%';
     this.elDash.classList.toggle('ready', cd <= 0);
-    const bs = this.boss && this.boss.hp > 0 ? this.boss : null;
     this.elBoss.classList.toggle('on', !!bs);
     if (bs) this.elBossFill.style.width = Math.max(0, (bs.hp / bs.maxHp) * 100) + '%';
     this.comboHud();
     this.ultHud();
+  }
+
+  /** 下一事件倒计时：精英 / Boss / 徽章三个计时器此前算出来却从不上屏，
+   *  玩家因此没有"再撑 X 秒就有事发生"的短效目标。临近 5 秒加粗提示。
+   *  textContent 每帧重写会白白触发样式重算，故只在文案变化时写回。 */
+  private nextTagHud(hasBoss: boolean) {
+    if (this.finale) {
+      if (this.lastNextHtml !== '') {
+        this.elNextTag.textContent = '';
+        this.lastNextHtml = '';
+        this.elNextTag.style.display = 'none';
+      }
+      return;
+    }
+    // Boss 血条就压在倒计时这一行上，Boss 在场期间让位，免得两行字叠成一团
+    this.elNextTag.style.display = hasBoss ? 'none' : 'block';
+    const fs = (v: number) => Math.max(0, Math.ceil(v));
+    const near = (v: number) => (v <= 5 ? ' style="opacity:1;filter:brightness(1.35)"' : '');
+    const be = this.nextElite - this.time;
+    const bb = this.nextBoss - this.time;
+    const bg = (this.seasonIdx + 1) * SEASON_LEN - this.time;
+    const html = `<b${near(bg)}>徽章 ${fs(bg)}s</b> · <i${near(be)}>精英 ${fs(be)}s</i> · <u${near(bb)}>BOSS ${fs(bb)}s</u>`;
+    if (html !== this.lastNextHtml) {
+      this.elNextTag.innerHTML = html;
+      this.lastNextHtml = html;
+    }
   }
 }
 
