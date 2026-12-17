@@ -20,6 +20,18 @@ const BULLET_SPEED = 92;
 /** 四季：每季多少秒，4 季撑完一整年（春夏秋冬）才会解锁终局 Boss */
 export const SEASON_LEN = 95;
 export const SEASON_NAMES = ['春', '夏', '秋', '冬'] as const;
+/**
+ * 四季徽章的实战加成（2026-12 新增）。
+ * 徽章此前只是记分板：撑过一季除了听个响没有任何收益，等于把「活下来」当成理所当然。
+ * 现在每枚徽章对应一项手感：伤害 / 生命 / 射速 / 拾取，四季刚好各占一项，
+ * 满 4 枚 = 伤害 +32%、生命 +60、射速 +24%、拾取 +60%。
+ * 全部数值只写在这里：改平衡只动这个对象，别再散落到各处。
+ */
+export const BADGE_BONUS = { dmg: 0.08, hp: 15, rate: 0.06, pick: 0.15 };
+/** 伤害/射速/拾取用「读取时倍率」而不是改 s.xxx：保证 4 枚是加算 +32%，不会变成 1.08⁴ = +36% */
+const BADGE_DMG_MUL = (n: number) => 1 + BADGE_BONUS.dmg * n;
+const BADGE_RATE_MUL = (n: number) => 1 + BADGE_BONUS.rate * n;
+const BADGE_PICK_MUL = (n: number) => 1 + BADGE_BONUS.pick * n;
 /** 怪物的季节性配色：复用夜晚变暗同一条 baseColor 调色管线，轻度叠一层季节色相 */
 const SEASON_MOB_TINT = [
   new THREE.Color(0x8fe07a),
@@ -409,7 +421,19 @@ export class Game {
   get dmg(): number {
     // 连击越高伤害越高：每 5 连击 +4%，最多 +40%（2026-12：原 3%/30% 太肉，手感不够）
     const cb = 1 + Math.min(0.4, Math.floor(this.combo / 5) * 0.04);
-    return this.s.dmg * (this.buffs.power > 0 ? 1.5 : 1) * cb;
+    return this.s.dmg * (this.buffs.power > 0 ? 1.5 : 1) * cb * BADGE_DMG_MUL(this.badgeCount);
+  }
+
+  /** 已点亮的四季徽章数 0..4：加成统一由它推导，避免各处重复 filter */
+  get badgeCount(): number {
+    let n = 0;
+    for (const b of this.badges) if (b) n++;
+    return n;
+  }
+
+  /** 徽章带来的射击间隔缩短倍率：0 枚 = 1，4 枚 = 1.24 */
+  get badgeRateMul(): number {
+    return BADGE_RATE_MUL(this.badgeCount);
   }
 
   /** 带图腾加成的射程倍率（基础自动瞄准射程 24） */
@@ -530,6 +554,14 @@ export class Game {
   private elCombo = $('combo');
   private elFloat = $('floats');
   private elRadar = $('radar') as HTMLCanvasElement;
+  private elStatBtn = $('statBtn');
+  private elStatPanel = $('statPanel');
+  /** 属性面板是否展开：不暂停游戏，只是把数值摊开看 */
+  private statOpen = false;
+  /** 上次重绘属性的时间：面板内容每帧重算太浪费，节流到 0.25s */
+  private statT = 0;
+  /** 上一版面板 HTML，内容没变就不写回 DOM，避免每 0.25s 触发一次样式重算 */
+  private statHtml = '';
 
   constructor(
     private scene: THREE.Scene,
@@ -580,6 +612,14 @@ export class Game {
     scene.add(this.mpool.mesh);
     this.elUlt.addEventListener('pointerdown', (e) => { e.preventDefault(); this.tryUlt(); });
     window.addEventListener('keydown', (e) => { if (e.code === 'KeyX' && !e.repeat) this.tryUlt(); });
+    // 属性面板：C 键或左下角按钮，只在对局中有效（菜单/结算时展示的是上一局数值，没意义）
+    this.elStatBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (this.state === 'play') this.setStats(!this.statOpen);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyC' && !e.repeat && this.state === 'play') this.setStats(!this.statOpen);
+    });
     this.spool = new InstPool(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 140);
     scene.add(this.spool.mesh);
     const sw = load('homeEarthWeapon') as WeaponId | null;
@@ -669,6 +709,8 @@ export class Game {
   }
 
   private renderMenu() {
+    // 面板里是上一局的数值，回到菜单/结算就该收起来，别让它挂在结算界面上误导人
+    this.setStats(false);
     const lv = this.meta.lv;
     const best = Number(load('homeEarthBest') ?? 0);
     const dead = this.state === 'dead' || this.state === 'won';
@@ -681,7 +723,7 @@ export class Game {
         `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b>（守夜加成） · 最佳 ${fmt(best)}</div>`;
     } else if (dead) {
       head =
-        `<h2>倒下了…</h2><div class="sub">存活 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level} · 最高连击 ${this.maxCombo} · 四季徽章 ${this.badges.filter(Boolean).length}/4${planetTag}` +
+        `<h2>倒下了…</h2><div class="sub">存活 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level} · 最高连击 ${this.maxCombo} · 四季徽章 ${this.badgeCount}/4${planetTag}` +
         (this.bossKills ? ` · 击败 Boss ×${this.bossKills}` : '') +
         `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b> · 最佳 ${fmt(best)}</div>`;
     } else {
@@ -1304,6 +1346,11 @@ export class Game {
     if (crossed > this.seasonIdx) {
       for (let s = this.seasonIdx; s < crossed; s++) {
         this.badges[s] = true;
+        // 生命是唯一不能"读取时乘"的一项：maxHp 被升级卡反复读写（升卡时还会按它裁血），
+        // 加个 getter 会让那些 `hp = Math.min(hp, s.maxHp)` 把血错误地裁掉。
+        // 好在每枚徽章只会 false→true 一次，所以这里一次性加血与"永久 +15"数学等价，也不会重复计入。
+        this.s.maxHp += BADGE_BONUS.hp;
+        this.hp = Math.min(this.s.maxHp, this.hp + BADGE_BONUS.hp);
         // 不再只是一条 toast：把徽章塞进顶部展示队列，复用升级卡样式自动播放一遍
         this.queue.push({ label: `${SEASON_NAMES[s]}季徽章`, mode: 'badge', season: s });
       }
@@ -1715,7 +1762,8 @@ export class Game {
     // 角色还没转向目标时先不开火，避免子弹和枪口方向对不上
     if (p.face.dot(this.aimT) < 0.75) return;
     const wp = this.weapon;
-    this.fireCd = this.s.interval * (wp === 'shotgun' ? 1.7 : wp === 'bomb' ? 2.1 : 1) * (this.ultT > 0 ? 0.5 : 1);
+    this.fireCd = this.s.interval * (wp === 'shotgun' ? 1.7 : wp === 'bomb' ? 2.1 : 1) *
+      (this.ultT > 0 ? 0.5 : 1) / this.badgeRateMul;
 
     // 三种武器：单发穿透 / 五连喷射 / 抛物线炸弹
     const n = wp === 'shotgun' ? 5 + (this.s.bullets - 1) * 2 : this.s.bullets;
@@ -2375,7 +2423,7 @@ export class Game {
 
   private gemStep(dt: number) {
     const p = this.p;
-    const pick = 5 * this.s.pick;
+    const pick = 5 * this.s.pick * BADGE_PICK_MUL(this.badgeCount);
     this.gpool.begin();
     this.heartPool.begin();
     this.glowPool.begin();
@@ -2630,9 +2678,11 @@ export class Game {
     const s = item.season ?? 0;
     const col = SEASON_TOAST_CSS[s];
     const extra = this.queue.length - 1;
+    const bc = BADGE_BONUS;
+    const bonus = `伤害 +${Math.round(bc.dmg * 100)}% · 生命 +${bc.hp} · 射速 +${Math.round(bc.rate * 100)}% · 拾取 +${Math.round(bc.pick * 100)}%`;
     this.elPicker.innerHTML =
       `<div class="pk-head"><b>${item.label}</b>${extra > 0 ? `<em>还有 ${extra} 项</em>` : ''}<span>完整撑过一季，自动点亮 · 无需选择</span></div><div class="pk-cards">` +
-      `<div class="pk badge lock" style="--bc:${col}"><i style="background:${col}">${SEASON_NAMES[s]}</i><b>${item.label}</b><small>撑过了这一季，继续守住家园</small><em>已点亮</em></div>` +
+      `<div class="pk badge lock" style="--bc:${col}"><i style="background:${col}">${SEASON_NAMES[s]}</i><b>${item.label}</b><small>撑过了这一季，继续守住家园<br>${bonus}</small><em>已点亮</em></div>` +
       '</div>';
     this.elPicker.classList.add('show');
     sfx.lock();
@@ -2726,6 +2776,61 @@ export class Game {
     this.renderMenu();
   }
 
+  /** 展开 / 收起属性面板。不暂停游戏：它只是把数值摊开，不该变成"看面板就无敌" */
+  private setStats(open: boolean) {
+    if (this.statOpen === open) return;
+    this.statOpen = open;
+    this.elStatBtn.classList.toggle('on', open);
+    this.elStatPanel.classList.toggle('show', open);
+    if (open) {
+      this.statT = this.time;
+      this.statHtml = '';
+      this.renderStats();
+    }
+  }
+
+  /**
+   * 属性面板：显示真正生效的数值，而不是升级卡上写着的那串字。
+   * 伤害走 get dmg()（含图腾 / 连击 / 徽章），射击间隔按当前武器系数换算成真实的「每 X 秒」，
+   * 这样面板上的数和打出去的子弹一定对得上。
+   */
+  private renderStats() {
+    const s = this.s;
+    const wpk = this.weapon === 'shotgun' ? 1.7 : this.weapon === 'bomb' ? 2.1 : 1;
+    const interval = (s.interval * wpk) / this.badgeRateMul;
+    const pickR = 5 * s.pick * BADGE_PICK_MUL(this.badgeCount);
+    const row = (k: string, v: string) => `<div class="row"><b>${k}</b><s>${v}</s></div>`;
+    let html = '<h4>本局属性</h4>';
+    html += row('伤害', String(Math.round(this.dmg)));
+    html += row('射击间隔', interval.toFixed(2) + 's');
+    html += row('弹数', String(s.bullets));
+    html += row('穿透', String(s.pierce));
+    html += row('暴击', Math.round(s.crit * 100) + '%');
+    html += row('生命', `${Math.ceil(Math.max(0, this.hp))} / ${Math.round(s.maxHp)}`);
+    html += row('移速', mlt(s.speed));
+    html += row('拾取半径', pickR.toFixed(1));
+    if (s.regen > 0) html += row('每秒回复', s.regen.toFixed(1));
+    if (s.orbs > 0) html += row('环绕西瓜', String(s.orbs));
+    html += row('射程', mlt(this.rangeMul));
+    const bc = BADGE_BONUS;
+    html +=
+      '<hr><div class="bonus">四季徽章 ' + this.badgeCount + '/4 · 每枚 伤害 +' + Math.round(bc.dmg * 100) +
+      '% / 生命 +' + bc.hp + ' / 射速 +' + Math.round(bc.rate * 100) +
+      '% / 拾取 +' + Math.round(bc.pick * 100) + '%</div>';
+    // 已获卡牌：counts 一直记着每张卡的层数，但此前从不上屏，玩家只能凭记忆回想自己走过哪条路线
+    const owned = [...UPGRADES, ...CONTRACTS].filter((u) => (this.counts[u.id] ?? 0) > 0);
+    html += '<hr><h4>已获卡牌</h4>';
+    if (!owned.length) html += '<div class="empty">尚未选择升级</div>';
+    for (const u of owned) {
+      const n = this.counts[u.id] ?? 0;
+      html += `<div class="card-row"><i style="background:${u.color}">${u.icon}</i>${u.name}<em>${n}/${u.max}</em></div>`;
+    }
+    if (html !== this.statHtml) {
+      this.elStatPanel.innerHTML = html;
+      this.statHtml = html;
+    }
+  }
+
   private hud() {
     const bs = this.boss && this.boss.hp > 0 ? this.boss : null;
     this.elHp.style.width = Math.max(0, (this.hp / this.s.maxHp) * 100) + '%';
@@ -2748,7 +2853,7 @@ export class Game {
     const planetSuffix = this.planetLv > 0 ? ` · 第${this.planetLv + 1}星球` : '';
     this.elScore.textContent = this.finale
       ? `${fmt(this.time)}  ·  守夜之夜  ·  击败最后一只 Boss${planetSuffix}`
-      : `${fmt(this.time)}  ·  击杀 ${this.kills}  ·  ${SEASON_NAMES[this.season]}季 · 徽章 ${this.badges.filter(Boolean).length}/4${planetSuffix}`;
+      : `${fmt(this.time)}  ·  击杀 ${this.kills}  ·  ${SEASON_NAMES[this.season]}季 · 徽章 ${this.badgeCount}/4${planetSuffix}`;
     for (let i = 0; i < 4; i++) {
       this.elSeasonWheel[i].classList.toggle('got', this.badges[i]);
       this.elSeasonWheel[i].classList.toggle('cur', i === this.season);
@@ -2774,6 +2879,11 @@ export class Game {
     if (bs) this.elBossFill.style.width = Math.max(0, (bs.hp / bs.maxHp) * 100) + '%';
     this.comboHud();
     this.ultHud();
+    // 属性面板：0.25s 重算一次足够，逐帧重算纯属浪费
+    if (this.statOpen && this.time - this.statT > 0.25) {
+      this.statT = this.time;
+      this.renderStats();
+    }
   }
 
   /** 下一事件倒计时：精英 / Boss / 徽章三个计时器此前算出来却从不上屏，

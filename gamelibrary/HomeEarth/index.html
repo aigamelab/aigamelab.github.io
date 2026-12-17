@@ -53,6 +53,30 @@
   .buff em{font-style:normal;opacity:.85}
   .buff u{position:absolute;left:0;bottom:0;height:3px;background:var(--c);transition:width .3s linear}
   @keyframes buffIn{from{transform:translateX(-30px);opacity:0}to{transform:none;opacity:1}}
+  /* ── 属性面板：把「我这局到底变成了什么样」变成可查，不再靠记忆拼凑 ── */
+  #statBtn{position:fixed;left:14px;bottom:176px;height:30px;padding:0 10px;border-radius:11px;display:flex;align-items:center;gap:5px;
+    background:rgba(10,14,40,.62);border:2px solid rgba(255,255,255,.34);color:#fff;font-family:inherit;font-size:12.5px;font-weight:800;
+    cursor:pointer;z-index:2;pointer-events:auto;text-shadow:0 1px 3px #000;touch-action:none}
+  #statBtn small{font-size:10px;font-weight:600;opacity:.65}
+  #statBtn.on{border-color:#7fe6ff;box-shadow:0 0 12px rgba(127,230,255,.45);color:#dff8ff}
+  #statPanel{position:fixed;left:14px;bottom:214px;width:242px;max-height:min(42vh,340px);overflow-y:auto;padding:10px 12px 12px;
+    border-radius:14px;background:rgba(8,12,36,.82);border:1px solid rgba(255,255,255,.22);backdrop-filter:blur(6px);
+    z-index:3;display:none;pointer-events:auto;font-size:12px;line-height:1.45;text-shadow:0 1px 3px #000;
+    box-shadow:0 6px 22px rgba(0,0,0,.45);overscroll-behavior:contain}
+  #statPanel.show{display:block;animation:statIn .16s ease-out}
+  @keyframes statIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+  #statPanel h4{margin:0 0 5px;font-size:11px;font-weight:800;letter-spacing:.08em;opacity:.62}
+  #statPanel .row{display:flex;justify-content:space-between;gap:8px;padding:1px 0}
+  #statPanel .row b{font-weight:600;opacity:.82}
+  #statPanel .row s{text-decoration:none;font-weight:800;font-variant-numeric:tabular-nums}
+  #statPanel hr{border:0;border-top:1px solid rgba(255,255,255,.15);margin:7px 0}
+  #statPanel .bonus{font-size:11px;line-height:1.5;color:#ffe08a}
+  #statPanel .card-row{display:flex;align-items:center;gap:6px;padding:1.5px 0;font-size:11.5px}
+  #statPanel .card-row i{font-style:normal;flex:none;width:18px;height:18px;border-radius:6px;color:#fff;font-size:11px;font-weight:800;
+    display:flex;align-items:center;justify-content:center}
+  #statPanel .card-row em{font-style:normal;margin-left:auto;font-weight:800;opacity:.8;font-variant-numeric:tabular-nums}
+  #statPanel .empty{font-size:11.5px;opacity:.55}
+  @media (pointer:coarse){#statBtn{bottom:182px}}
   #toast{position:fixed;left:50%;top:26%;transform:translate(-50%,0);padding:9px 22px;border-radius:22px;font-weight:800;font-size:18px;
     color:#fff;opacity:0;pointer-events:none;text-shadow:0 1px 3px rgba(0,0,0,.6);box-shadow:0 6px 20px rgba(0,0,0,.35);z-index:4}
   #toast.on{animation:toast 1.9s ease-out forwards}
@@ -238,11 +262,13 @@
 <div id="picker"></div>
 <div id="info" class="hud" style="top:64px"></div>
 <div id="fps" class="hud"></div>
-<div id="hint" class="hud">WASD 移动（自动瞄准射击）· 空格 跳 · F 冲刺（贴身擦过敌人/弹幕才有无敌）· Shift 加速 · Q/E 或拖拽转镜头 · 升级按 1/2/3 · 滚轮/Z 星球视角 · T 快进时间</div>
+<div id="hint" class="hud">WASD 移动（自动瞄准射击）· 空格 跳 · F 冲刺（贴身擦过敌人/弹幕才有无敌）· Shift 加速 · Q/E 或拖拽转镜头 · 升级按 1/2/3 · C 查看属性 · 滚轮/Z 星球视角 · T 快进时间</div>
 <div id="stick"><div id="knob"></div></div>
 <button id="jumpBtn">跳</button>
 <button id="ultBtn">大招<small>X</small></button>
 <button id="dashBtn"><div id="dashFill"></div><span>冲刺<small>F</small></span></button>
+<button id="statBtn">属性<small>C</small></button>
+<div id="statPanel"></div>
 <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
