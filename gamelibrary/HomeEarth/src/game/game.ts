@@ -1635,7 +1635,7 @@ export class Game {
       ...b, flash: 0, knock: 0, phase: Math.random() * 6, orbCd: 0, side: Math.random() < 0.5 ? 1 : -1, elite, squash: 0,
       cd: boss ? 3 : 1.5 + Math.random() * 2, state: 0, st: 0, gh: 1, wet: false,
       baseColor: def.color, lit: 1, turn: def.turn, hitPulse: false,
-      form, cd2: boss ? 4 : 0, summoned: false, enraged: false,
+      form, cd2: boss ? 4 : 0, summoned: false, enraged: false, moveSpd: 0,
     };
     if (elite) {
       b.group.scale.multiplyScalar(1.5);
@@ -2107,6 +2107,8 @@ export class Game {
       const { mv, strafe } = this.ai(e, dt);
       const spd = e.flash > 0.5 && e.state === 0 ? e.speed * 0.5 : e.speed;
       const slow = this.slowOf(e) * (e.wet && e.state !== 2 ? 0.6 : 1);
+      // 记录本帧实际线速度，供 animateEnemy() 按位移快慢同步脚步动画倍速（见 enemy.ts moveSpd 注释）
+      e.moveSpd = Math.hypot(mv, strafe) * spd * slow;
       rotateAlong(e.dir, e.tan, (mv * spd * slow * dt) / R);
       if (strafe !== 0) {
         // 侧向分量沿独立轴旋转，不碰 e.tan 本身——下面的 syncEnemy() 会把 tan 重新投影回新 dir 的切平面

@@ -57,7 +57,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 const _n = new THREE.Vector3();
 const _c = new THREE.Color();
 
-const shGeo = new THREE.CircleGeometry(1, 10).rotateX(-Math.PI / 2);
+const shGeo = new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2);
 
 /** 中心深、边缘透明的径向渐变贴图，配合 conformShadowToTerrain 做的逐顶点
  * 贴地，进一步柔化贴合时残留的细碎锯齿。*/
@@ -112,6 +112,14 @@ export function conformShadowToTerrain(mesh: THREE.Mesh, heightAt: (d: THREE.Vec
   _shCenter.set(0, 0, 0);
   mesh.localToWorld(_shCenter);
   const centerH = heightAt(_shCenter.normalize());
+  // mesh.scale 是半径（blobShadow 用 setScalar 统一缩放 x/y/z，player.ts 里还会
+  // 按起跳高度逐帧改写）。下面写回的顶点 Y 要经这份缩放才能变换到世界空间——
+  // 如果直接写入已经是世界单位的高度差，渲染时会被 scale 再乘一遍，阴影半径
+  // 越大，坡度起伏就被放大得越离谱，10 段的稀疏扇形网格再把这种失真的大幅位
+  // 移呈现出来，就是不平地形上「阴影破碎」成尖刺硬边的真正原因。这里先除掉
+  // scale 换回局部坐标系的真实高度差，再夹一道保底限幅防止悬崖/陡坡仍把网
+  // 格拉成尖刺。
+  const invScale = 1 / (mesh.scale.y || 1);
   const count = pos.count;
   for (let i = 0; i < count; i++) {
     const lx = pos.getX(i);
@@ -123,7 +131,8 @@ export function conformShadowToTerrain(mesh: THREE.Mesh, heightAt: (d: THREE.Vec
     _shVert.set(lx, 0, lz);
     mesh.localToWorld(_shVert);
     const h = heightAt(_shVert.normalize());
-    pos.setY(i, h - centerH);
+    const dy = THREE.MathUtils.clamp((h - centerH) * invScale, -1.2, 1.2);
+    pos.setY(i, dy);
   }
   pos.needsUpdate = true;
 }

@@ -130,6 +130,10 @@ export interface Enemy {
   oneShot: { action: THREE.AnimationAction; resumeName: string } | null;
   /** 脚下阴影（几何逐实例 clone，贴地用，见 conformShadowToTerrain） */
   shadow: THREE.Mesh;
+  /** 本帧沿切平面的实际线速度（由 game.ts 的 enemyStep() 按 mv/strafe 合速度 ×
+   *  spd × 减速系数算出），驱动 animateEnemy() 里 Walking_A/Running_A 的播放倍速，
+   *  避免冲锋/减速（slow、涉水、受击硬直）时位移和脚步节奏对不上看起来在滑步 */
+  moveSpd: number;
 }
 
 /** 设置全部材质的自发光（受击泛白 / 精英怪金光 / 召唤物的专属紫光） */
@@ -300,6 +304,15 @@ export function animateEnemy(e: Enemy, dt: number) {
         loop = 'Running_A';
     }
     crossToEnemy(e, loop);
+    // 位移类循环动作要按本帧实际线速度动态缩放播放倍速：crossToEnemy() 只在
+    // 「切换循环那一帧」把倍速重置成 1，之后哪怕一直停在同一个循环里，
+    // e.moveSpd 也会因为冲锋提速（mv 远大于 1）、slow/涉水/受击硬直减速持续变化——
+    // 不逐帧同步就会出现冲锋时脚下看起来在滑、被减速时脚步却还按正常节奏迈，
+    // 这正是 player.ts 的 syncLoopTimeScale 在敌人这边一直缺失的同款问题。
+    if ((loop === 'Walking_A' || loop === 'Running_A') && e.speed > 0) {
+      const action = e.actions.get(e.currentLoop);
+      if (action) action.setEffectiveTimeScale(THREE.MathUtils.clamp(e.moveSpd / e.speed, 0.5, 2.2));
+    }
   }
   e.prevState = e.state;
 }
