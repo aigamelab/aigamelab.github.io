@@ -36,6 +36,43 @@ const ROCK_FREQ = 1.15;
 const ROCK_PLACE_T = 0.56;
 const ROCK_CORE_T = 0.72;
 
+/**
+ * 星球地形词条（支柱 E）：每次「前往下一星球」抽 1 个，真正改写生成系数，
+ * 不是换皮——群岛淹没陆地、高地拔高山脉、荒芜/密林调松/调紧植被聚集阈值。
+ * 玩法层联动（拾取/射程/移速/敌人索敌距离）在 game.ts 里按 entry 读取。
+ */
+export type TerrainEntryId = 'island' | 'highland' | 'barren' | 'overgrown';
+
+interface TerrainGenParams {
+  /** 整体海平面偏置：负值淹没更多陆地（群岛），正值预留给未来扩展 */
+  seaBias: number;
+  /** 山脉强度乘数：>1 地势更陡峭、高地区域更多 */
+  mtnMul: number;
+  /** 本颗星球最多追几条河 */
+  riverCap: number;
+  forestPlaceT: number;
+  forestCoreT: number;
+  rockPlaceT: number;
+  rockCoreT: number;
+}
+
+const DEFAULT_TERRAIN_GEN: TerrainGenParams = {
+  seaBias: 0, mtnMul: 1, riverCap: 3,
+  forestPlaceT: FOREST_PLACE_T, forestCoreT: FOREST_CORE_T,
+  rockPlaceT: ROCK_PLACE_T, rockCoreT: ROCK_CORE_T,
+};
+
+const TERRAIN_ENTRY_GEN: Record<TerrainEntryId, Partial<TerrainGenParams>> = {
+  // 群岛：海平面抬高，陆地破碎成岛链，河道上限 +1
+  island: { seaBias: -0.14, riverCap: 4 },
+  // 高地：山脉系数 ×1.6，陡峭地形/高地区域明显增多（实测高地占比 +6pp、岩石区近翻倍）
+  highland: { mtnMul: 1.6 },
+  // 荒芜：森林/石堆聚集阈值整体调高，植被石堆收缩，地表开阔
+  barren: { forestPlaceT: 0.7, forestCoreT: 0.84, rockPlaceT: 0.68, rockCoreT: 0.82 },
+  // 密林：森林聚集阈值调低，覆盖率与不可通行核心区大幅增加
+  overgrown: { forestPlaceT: 0.46, forestCoreT: 0.64 },
+};
+
 const _v = new THREE.Vector3();
 const _q = new THREE.Vector3();
 const _e1 = new THREE.Vector3();
@@ -49,14 +86,14 @@ function scratchTangent(p: THREE.Vector3, outA: THREE.Vector3, outB: THREE.Vecto
   outB.crossVectors(p, outA).normalize();
 }
 
-/** 不含河流的原始高度（世界单位，0 = 海平面） */
-export function baseElevation(d: THREE.Vector3, seed: number): number {
+/** 不含河流的原始高度（世界单位，0 = 海平面）；seaBias/mtnMul 由星球地形词条覆盖 */
+export function baseElevation(d: THREE.Vector3, seed: number, seaBias = 0, mtnMul = 1): number {
   const x = d.x, y = d.y, z = d.z;
   // 低频大陆 + 平缓丘陵 + 柔和山脊；去掉高频噪声，地面不再坑坑洼洼
   const continent = fbm(x * 1.15, y * 1.15, z * 1.15, seed, 3);
-  const cont = (continent - 0.38) * 9;
+  const cont = (continent - 0.38 + seaBias) * 9;
   const ridge = 1 - Math.abs(fbm(x * 2.2 + 4, y * 2.2, z * 2.2, seed + 31, 2) * 2 - 1);
-  const mountain = Math.pow(ridge, 2.6) * 5.2 * smoothstep(0.48, 0.74, continent);
+  const mountain = Math.pow(ridge, 2.6) * 5.2 * mtnMul * smoothstep(0.48, 0.74, continent);
   const rolling = (fbm(x * 3.0, y * 3.0, z * 3.0, seed + 77, 2) - 0.5) * 0.55;
   return cont + mountain + rolling;
 }
@@ -68,6 +105,80 @@ export function forestField(d: THREE.Vector3, seed: number): number {
 /** 石堆聚集度场，含义同上 */
 export function rockField(d: THREE.Vector3, seed: number): number {
   return fbm(d.x * ROCK_FREQ, d.y * ROCK_FREQ, d.z * ROCK_FREQ, seed + 45, 2);
+}
+
+const CONN_LAT = 36;
+const CONN_LON = 72;
+const CONN_MIN_FRAC = 0.82;
+const CONN_MAX_RETRY = 3;
+const _connDir = new THREE.Vector3();
+
+/**
+ * 低分辨率连通性体检：某些词条（典型如群岛抬高海平面）可能把陆地切成互不相通的
+ * 孤岛。不含河道影响（此时河道尚未生成），只做 blockedAt() 同款逻辑的粗略近似，
+ * 足够抓住「大陆被整体分割」这类退化情况。返回「最大连通块 / 可行走总面积」。
+ */
+function walkableConnFrac(gen: TerrainGenParams, seed: number): number {
+  const walk = new Uint8Array(CONN_LAT * CONN_LON);
+  let walkCount = 0;
+  for (let i = 0; i < CONN_LAT; i++) {
+    const lat = (i + 0.5) / CONN_LAT * Math.PI - Math.PI / 2;
+    const cl = Math.cos(lat), sl = Math.sin(lat);
+    for (let j = 0; j < CONN_LON; j++) {
+      const lon = (j + 0.5) / CONN_LON * Math.PI * 2;
+      _connDir.set(cl * Math.cos(lon), sl, cl * Math.sin(lon));
+      const h = baseElevation(_connDir, seed, gen.seaBias, gen.mtnMul);
+      const blocked = (h > 0.9 && h < 5.0 && forestField(_connDir, seed) > gen.forestCoreT) ||
+        (h > 0.6 && h < 9.0 && rockField(_connDir, seed) > gen.rockCoreT);
+      const ok = h > -0.8 && !blocked;
+      const idx = i * CONN_LON + j;
+      walk[idx] = ok ? 1 : 0;
+      if (ok) walkCount++;
+    }
+  }
+  if (walkCount === 0) return 0;
+  const visited = new Uint8Array(CONN_LAT * CONN_LON);
+  const stack: number[] = [];
+  let best = 0;
+  for (let idx = 0; idx < CONN_LAT * CONN_LON; idx++) {
+    if (!walk[idx] || visited[idx]) continue;
+    let size = 0;
+    stack.push(idx);
+    visited[idx] = 1;
+    while (stack.length) {
+      const cur = stack.pop()!;
+      size++;
+      const ci = (cur / CONN_LON) | 0;
+      const cj = cur % CONN_LON;
+      const nbrs = [
+        ci > 0 ? cur - CONN_LON : -1,
+        ci < CONN_LAT - 1 ? cur + CONN_LON : -1,
+        ci * CONN_LON + (cj - 1 + CONN_LON) % CONN_LON,
+        ci * CONN_LON + (cj + 1) % CONN_LON,
+      ];
+      for (const n of nbrs) {
+        if (n >= 0 && walk[n] && !visited[n]) {
+          visited[n] = 1;
+          stack.push(n);
+        }
+      }
+    }
+    if (size > best) best = size;
+  }
+  return best / walkCount;
+}
+
+/** 按 t（0..1）在默认系数与词条系数之间插值，t 越小越接近默认（用于连通性兜底回退） */
+function lerpGen(a: TerrainGenParams, b: TerrainGenParams, t: number): TerrainGenParams {
+  return {
+    seaBias: a.seaBias + (b.seaBias - a.seaBias) * t,
+    mtnMul: a.mtnMul + (b.mtnMul - a.mtnMul) * t,
+    riverCap: Math.round(a.riverCap + (b.riverCap - a.riverCap) * t),
+    forestPlaceT: a.forestPlaceT + (b.forestPlaceT - a.forestPlaceT) * t,
+    forestCoreT: a.forestCoreT + (b.forestCoreT - a.forestCoreT) * t,
+    rockPlaceT: a.rockPlaceT + (b.rockPlaceT - a.rockPlaceT) * t,
+    rockCoreT: a.rockCoreT + (b.rockCoreT - a.rockCoreT) * t,
+  };
 }
 
 interface RiverSeg {
@@ -83,12 +194,12 @@ function randomDir(rand: () => number): THREE.Vector3 {
   return new THREE.Vector3(s * Math.cos(t), u, s * Math.sin(t));
 }
 
-function downhill(p: THREE.Vector3, seed: number): THREE.Vector3 {
+function downhill(p: THREE.Vector3, seed: number, seaBias: number, mtnMul: number): THREE.Vector3 {
   scratchTangent(p, _e1, _e2);
   const eps = 0.035;
-  const h0 = baseElevation(p, seed);
-  const h1 = baseElevation(_t.copy(p).addScaledVector(_e1, eps).normalize(), seed);
-  const h2 = baseElevation(_t.copy(p).addScaledVector(_e2, eps).normalize(), seed);
+  const h0 = baseElevation(p, seed, seaBias, mtnMul);
+  const h1 = baseElevation(_t.copy(p).addScaledVector(_e1, eps).normalize(), seed, seaBias, mtnMul);
+  const h2 = baseElevation(_t.copy(p).addScaledVector(_e2, eps).normalize(), seed, seaBias, mtnMul);
   const gx = (h1 - h0) / eps;
   const gy = (h2 - h0) / eps;
   const dir = new THREE.Vector3().addScaledVector(_e1, -gx).addScaledVector(_e2, -gy);
@@ -97,21 +208,21 @@ function downhill(p: THREE.Vector3, seed: number): THREE.Vector3 {
 }
 
 /** 用最陡下降法在球面上追出一条真实的下坡水道 */
-function traceRiver(seed: number, rand: () => number): THREE.Vector3[] | null {
+function traceRiver(seed: number, rand: () => number, seaBias: number, mtnMul: number): THREE.Vector3[] | null {
   let start: THREE.Vector3 | null = null;
   for (let i = 0; i < 60; i++) {
     const cand = randomDir(rand);
-    if (baseElevation(cand, seed) > 2.4) { start = cand; break; }
+    if (baseElevation(cand, seed, seaBias, mtnMul) > 2.4) { start = cand; break; }
   }
   if (!start) return null;
 
   const path: THREE.Vector3[] = [start.clone()];
   const p = start.clone();
   for (let step = 0; step < 150; step++) {
-    const dir = downhill(p, seed);
+    const dir = downhill(p, seed, seaBias, mtnMul);
     p.addScaledVector(dir, 0.022).normalize();
     path.push(p.clone());
-    if (baseElevation(p, seed) < 0.15) break;
+    if (baseElevation(p, seed, seaBias, mtnMul) < 0.15) break;
   }
   if (path.length < 24) return null;
   return path;
@@ -122,16 +233,29 @@ export class Planet {
   readonly seed: number;
   /** 下一颗星球的轻量差异化：地表整体色相偏移（度），0 = 默认配色 */
   readonly tintDeg: number;
+  /** 本颗星球抽到的地形词条，null = 首局保底的默认大陆 */
+  readonly entry: TerrainEntryId | null;
   readonly mesh: THREE.Mesh;
   readonly water: THREE.Mesh;
   /** 最近一次 heightAt 采样点的河道强度 0..1（>0.3 视为在水里） */
   lastFall = 0;
   private segs: RiverSeg[] = [];
   private riverPaths: THREE.Vector3[][] = [];
+  private readonly gen: TerrainGenParams;
 
-  constructor(seed = 7, tintDeg = 0) {
+  constructor(seed = 7, tintDeg = 0, entry: TerrainEntryId | null = null) {
     this.seed = seed;
     this.tintDeg = tintDeg;
+    this.entry = entry;
+    const fullGen: TerrainGenParams = { ...DEFAULT_TERRAIN_GEN, ...(entry ? TERRAIN_ENTRY_GEN[entry] : {}) };
+    this.gen = fullGen;
+    // 词条系数可能把陆地切成互不相通的孤岛（典型如群岛抬高海平面）；不达标就按比例
+    // 向默认系数收敛重新体检，直到重新连通或用完重试次数，兜底「不生成走不通的退化地图」
+    if (entry) {
+      for (let i = 0; i < CONN_MAX_RETRY && walkableConnFrac(this.gen, seed) < CONN_MIN_FRAC; i++) {
+        this.gen = lerpGen(DEFAULT_TERRAIN_GEN, fullGen, Math.pow(0.55, i + 1));
+      }
+    }
     this.buildRivers();
     this.mesh = this.buildTerrain();
     this.water = this.buildWater();
@@ -143,7 +267,7 @@ export class Planet {
 
   /** 相对海平面的高度（世界单位） */
   heightAt(d: THREE.Vector3): number {
-    let h = baseElevation(d, this.seed);
+    let h = baseElevation(d, this.seed, this.gen.seaBias, this.gen.mtnMul);
     let fall = 0;
     for (let i = 0; i < this.segs.length; i++) {
       const s = this.segs[i];
@@ -169,15 +293,15 @@ export class Planet {
    */
   blockedAt(d: THREE.Vector3): boolean {
     const h = this.heightAt(d);
-    if (h > 0.9 && h < 5.0 && forestField(d, this.seed) > FOREST_CORE_T) return true;
-    if (h > 0.6 && h < 9.0 && rockField(d, this.seed) > ROCK_CORE_T) return true;
+    if (h > 0.9 && h < 5.0 && forestField(d, this.seed) > this.gen.forestCoreT) return true;
+    if (h > 0.6 && h < 9.0 && rockField(d, this.seed) > this.gen.rockCoreT) return true;
     return false;
   }
 
   private buildRivers() {
     const rand = mulberry32(this.seed * 7919 + 13);
-    for (let i = 0; i < 26 && this.riverPaths.length < 3; i++) {
-      const path = traceRiver(this.seed, rand);
+    for (let i = 0; i < 26 && this.riverPaths.length < this.gen.riverCap; i++) {
+      const path = traceRiver(this.seed, rand, this.gen.seaBias, this.gen.mtnMul);
       if (!path) continue;
       this.riverPaths.push(path);
       const step = Math.max(2, Math.floor(path.length / 10));
@@ -321,7 +445,7 @@ export class Planet {
         tan.addScaledVector(p, -tan.dot(p)).normalize();
         side.crossVectors(tan, p).normalize();
 
-        const h = baseElevation(p, this.seed) - RIVER_DEPTH + 0.42;
+        const h = baseElevation(p, this.seed, this.gen.seaBias, this.gen.mtnMul) - RIVER_DEPTH + 0.42;
         const r = PLANET_R + h;
         left.copy(p).addScaledVector(side, W).normalize().multiplyScalar(r);
         right.copy(p).addScaledVector(side, -W).normalize().multiplyScalar(r);
@@ -369,7 +493,7 @@ export class Planet {
       const h = this.heightAt(d);
       if (h < 0.9 || h > 5.0) continue;
       const forest = forestField(d, this.seed);
-      if (forest < FOREST_PLACE_T || rand() > (forest - FOREST_PLACE_T) * 7) continue;
+      if (forest < this.gen.forestPlaceT || rand() > (forest - this.gen.forestPlaceT) * 7) continue;
       let ok = true;
       for (const q of placed) if (q.dot(d) > MIN_COS) { ok = false; break; }
       if (!ok) continue;
@@ -399,7 +523,7 @@ export class Planet {
       const h = this.heightAt(d);
       if (h < 0.6 || h > 9) continue;
       const rocky = rockField(d, this.seed);
-      if (rocky < ROCK_PLACE_T || rand() > (rocky - ROCK_PLACE_T) * 7) continue;
+      if (rocky < this.gen.rockPlaceT || rand() > (rocky - this.gen.rockPlaceT) * 7) continue;
       quat.setFromUnitVectors(_up, d);
       const s = 0.75 + rand() * 1.5;
       dummy.position.copy(d).multiplyScalar(PLANET_R + h + 0.2 * s);

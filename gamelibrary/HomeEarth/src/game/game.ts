@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Planet, PLANET_R } from '../planet/terrain';
+import { Planet, PLANET_R, type TerrainEntryId } from '../planet/terrain';
 import { Player, DASH_COOLDOWN } from '../player/player';
 import { rotateAlong, tangentToward, orient, dist, randomTangent } from './sphere';
 import { InstPool, Particles, blobShadow, conformShadowToTerrain, crystalGeometry, heartGeometry } from './fx';
@@ -128,6 +128,34 @@ const THEME_ESCALATE: Record<ThemeId, { mid: string; full: string }> = {
   burn: { mid: '野火开始蔓延：飞蛾死后会留下一小片灼烧余烬', full: '野火全面蔓延：飞蛾更密集、吐火更勤' },
   shell: { mid: '硬壳开始成群：甲虫冲撞更快，僵直窗口也更短', full: '硬壳全面武装：甲虫能二连冲，一步慢就要再吃一下' },
   rot: { mid: '腐毒开始扩散：毒池会向外蔓延，别在原地纠结', full: '腐毒彻底失控：喷吐者三连发，毒池疯狂扩张' },
+};
+
+/**
+ * 星球地形词条（支柱 E）：和天敌主题并列但维度独立——主题管「怕什么敌人」，
+ * 词条管「这颗星球难走在哪」。首局固定无词条，从第 1 次「前往下一星球」起随机抽 1 个。
+ * 具体生成参数改写在 planet/terrain.ts 的 TERRAIN_ENTRY_GEN，这里只管叙事 + 玩法数值联动。
+ */
+export const TERRAIN_ENTRIES: Record<TerrainEntryId, { name: string; css: string; told: string; what: string }> = {
+  island: {
+    name: '群岛', css: '#2f84d8',
+    told: '本星球地形：群岛 · 陆地破碎成岛链，涉水是常态——水里捡东西范围 +30%，但照样会被拖慢',
+    what: '涉水拾取范围 ×1.3',
+  },
+  highland: {
+    name: '高地', css: '#b0703a',
+    told: '本星球地形：高地 · 地势陡峭，高地射程 +45%——但喷吐者站上去也打得更远',
+    what: '高地射程 +45%，喷吐者高地索敌/维持距离同步延长',
+  },
+  barren: {
+    name: '荒芜', css: '#8fbf5a',
+    told: '本星球地形：荒芜 · 植被稀疏、地表开阔，全程移速 +8%',
+    what: '全局移速 ×1.08',
+  },
+  overgrown: {
+    name: '密林', css: '#3c6b32',
+    told: '本星球地形：密林 · 森林大幅扩张，通道变窄变绕，拾取范围 -15%',
+    what: '拾取范围 ×0.85',
+  },
 };
 
 /** 升级卡的类型：每条卡必须归入一类，stat 类不许超过池子 40%；weapon 是独立成长的副武器（见 §3.6） */
@@ -507,7 +535,8 @@ export class Game {
 
   /** 带图腾加成的射程倍率（基础自动瞄准射程 24） */
   get rangeMul(): number {
-    return this.s.range * (this.buffs.range > 0 ? 1.5 : 1) * (this.high ? 1.25 : 1);
+    const highMul = this.terrainEntry === 'highland' ? 1.45 : 1.25;
+    return this.s.range * (this.buffs.range > 0 ? 1.5 : 1) * (this.high ? highMul : 1);
   }
 
   private slowOf(e: Enemy): number {
@@ -540,6 +569,11 @@ export class Game {
   takenMul = 1;
   /** 本局天敌主题：决定怪群构成，也让 counter 卡有明确指向 */
   theme: ThemeId = 'burn';
+  /** 本颗星球的地形词条：由 main.ts 在构造时传入，null = 首局保底的默认大陆 */
+  terrainEntry: TerrainEntryId | null = null;
+  /** 地形词条播报延迟到天敌 toast 之后，避免两条提示同屏抢位置 */
+  private entryTold = false;
+  private entryToastCd = 1.4;
   /** k_shell：对装甲正面的伤害倍率（1 = 原样，0.6 的减伤照吃） */
   frontMul = 1;
   /** k_wet：每层浇灭 0.8 秒 */
@@ -630,6 +664,8 @@ export class Game {
   private maskT = new WeakMap<Enemy, number>();
   /** 当前地形提示，显示在左上角 */
   terrainTag = '';
+  /** 地形词条对拾取范围的实时倍率（群岛涉水时 ×1.3 / 密林常驻 ×0.85），每帧在 step() 里刷新 */
+  private terrainPickMul = 1;
   /** 太阳方向（由 main 每帧注入），用于暗面出怪与背光面变暗 */
   sun: THREE.Vector3 = new THREE.Vector3(1, 0, 0);
   private elBoss = $('bossBar');
@@ -643,6 +679,7 @@ export class Game {
   private elXpText = $('xpText');
   private elLv = $('lvText');
   private elTheme = $('themeTag');
+  private elEntry = $('entryTag');
   private elScore = $('score');
   private elSeasonWheel = [$('sw0'), $('sw1'), $('sw2'), $('sw3')];
   private elNextTag = $('nextTag');
@@ -668,8 +705,10 @@ export class Game {
     private p: Player,
     private camera: THREE.PerspectiveCamera,
     private weather: Weather,
-    private planetLv: number = 0
+    private planetLv: number = 0,
+    entry: TerrainEntryId | null = null
   ) {
+    this.terrainEntry = entry;
     this.bpool = new InstPool(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xffffff }), 600);
     this.gpool = new InstPool(crystalGeometry(), new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true }), 320);
     this.heartPool = new InstPool(heartGeometry(), new THREE.MeshBasicMaterial({ color: 0xffffff, vertexColors: true }), 40);
@@ -813,7 +852,8 @@ export class Game {
     const lv = this.meta.lv;
     const best = Number(load('homeEarthBest') ?? 0);
     const dead = this.state === 'dead' || this.state === 'won';
-    const planetTag = this.planetLv > 0 ? ` · 第 ${this.planetLv + 1} 颗星球` : '';
+    const entrySuffix = this.terrainEntry ? ` · ${TERRAIN_ENTRIES[this.terrainEntry].name}` : '';
+    const planetTag = this.planetLv > 0 ? ` · 第 ${this.planetLv + 1} 颗星球${entrySuffix}` : '';
     let head: string;
     if (this.state === 'won') {
       head =
@@ -874,9 +914,13 @@ export class Game {
         const seed = Math.floor(Math.random() * 1e9);
         const tintDeg = Math.floor(Math.random() * 360);
         const lv = this.planetLv + 1;
+        // 地形词条从第 1 次「前往下一星球」起才开始随机抽，首局保留默认大陆教学局
+        const entryIds: TerrainEntryId[] = ['island', 'highland', 'barren', 'overgrown'];
+        const entry = entryIds[Math.floor(Math.random() * entryIds.length)];
         sessionStorage.setItem('homeEarthNextSeed', String(seed));
         sessionStorage.setItem('homeEarthNextTint', String(tintDeg));
         sessionStorage.setItem('homeEarthPlanetLv', String(lv));
+        sessionStorage.setItem('homeEarthNextEntry', entry);
         sessionStorage.setItem('homeEarthAuto', '1');
         // 过场：白光汇聚炸开盖住整屏，掩护身后 reload 重建场景，再刷新
         this.elOverlay.classList.remove('show');
@@ -942,6 +986,11 @@ export class Game {
     this.streakT -= dt;
     if (this.streakT <= 0) this.streak = 0;
     if (this.state === 'play' && !this.themeTold) this.announceTheme();
+    else if (this.state === 'play' && this.terrainEntry && !this.entryTold) {
+      // 地形词条播报错开天敌 toast 一段时间，避免同屏抢占同一个提示条
+      this.entryToastCd -= dt;
+      if (this.entryToastCd <= 0) this.announceTerrainEntry();
+    }
     if (this.state === 'play') {
       // 顿帧：命中/击杀瞬间把时间压到极慢，打击感的核心
       let sdt = dt;
@@ -971,13 +1020,17 @@ export class Game {
     if (this.comboT <= 0) this.combo = 0;
     // 先算图腾，本帧的移速与提示立即生效，不滞后一帧
     this.totemStep(dt);
-    p.speedMul = this.s.speed;
-    // 地形影响：河流/浅水减速，高地射程 +25%
+    // 荒芜词条：地表开阔好走，全局移速 +8%
+    p.speedMul = this.s.speed * (this.terrainEntry === 'barren' ? 1.08 : 1);
+    // 地形影响：河流/浅水减速，高地射程 +25%（高地词条下 +45%）
     const gh = this.planet.heightAt(p.dir);
     const wet = this.planet.lastFall > 0.3 || gh < 0.15;
     p.terrainMul = wet ? 0.62 : 1;
     this.high = gh > 4.2;
-    this.terrainTag = wet ? '涉水：移动减速' : this.high ? '高地：射程 +25%' : '';
+    const rangeBonusPct = this.terrainEntry === 'highland' ? 45 : 25;
+    this.terrainTag = wet ? '涉水：移动减速' : this.high ? `高地：射程 +${rangeBonusPct}%` : '';
+    // 群岛词条：涉水时拾取范围 +30%；密林词条：常驻拾取范围 -15%
+    this.terrainPickMul = this.terrainEntry === 'island' && wet ? 1.3 : this.terrainEntry === 'overgrown' ? 0.85 : 1;
     if (wet && p.speed > 1) {
       this.wetT -= dt;
       if (this.wetT <= 0) {
@@ -1222,6 +1275,13 @@ export class Game {
     this.theme = ids[Math.floor(Math.random() * ids.length)];
     const d = THEMES[this.theme];
     this.toast(d.told, d.css);
+  }
+
+  /** 地形词条播报：entry 在构造时已经定好（和 Planet 生成用的是同一个），这里只负责揭晓 */
+  private announceTerrainEntry() {
+    this.entryTold = true;
+    if (!this.terrainEntry) return;
+    this.toast(TERRAIN_ENTRIES[this.terrainEntry].told, TERRAIN_ENTRIES[this.terrainEntry].css);
   }
 
   /**
@@ -1644,6 +1704,10 @@ export class Game {
     const d = dist(e.dir, p.dir);
 
     if (e.kind === 'spitter') {
+      // 高地词条：喷吐者自己站上高地（和玩家同一套地形红利）时，索敌/维持输出的距离同步放宽
+      const highlandBoost = this.terrainEntry === 'highland' && this.planet.heightAt(e.dir) > 4.2;
+      const engageD = highlandBoost ? 30 : 22;
+      const farD = highlandBoost ? 20 : 14;
       if (e.state === 1) {
         e.st -= dt;
         e.flash = Math.max(e.flash, 0.35);
@@ -1663,8 +1727,8 @@ export class Game {
         }
         return { mv: 0, strafe: 0 };
       }
-      if (e.cd <= 0 && d < 22) { e.state = 1; e.st = 0.45; return { mv: 0, strafe: 0 }; }
-      return { mv: d > 14 ? 1 : d < 9 ? -0.9 : 0.15, strafe: 0 }; // 保持在 9~14 米处远程输出
+      if (e.cd <= 0 && d < engageD) { e.state = 1; e.st = 0.45; return { mv: 0, strafe: 0 }; }
+      return { mv: d > farD ? 1 : d < 9 ? -0.9 : 0.15, strafe: 0 }; // 保持在 9~farD 米处远程输出
     }
 
     if (e.kind === 'boss') {
@@ -2885,7 +2949,7 @@ export class Game {
 
   private gemStep(dt: number) {
     const p = this.p;
-    const pick = 5 * this.s.pick * BADGE_PICK_MUL(this.badgeCount);
+    const pick = 5 * this.s.pick * BADGE_PICK_MUL(this.badgeCount) * this.terrainPickMul;
     this.gpool.begin();
     this.heartPool.begin();
     this.glowPool.begin();
@@ -3263,7 +3327,7 @@ export class Game {
     const s = this.s;
     const wpk = this.weapon === 'shotgun' ? 1.7 : this.weapon === 'bomb' ? 2.1 : 1;
     const interval = (s.interval * wpk) / this.badgeRateMul;
-    const pickR = 5 * s.pick * BADGE_PICK_MUL(this.badgeCount);
+    const pickR = 5 * s.pick * BADGE_PICK_MUL(this.badgeCount) * this.terrainPickMul;
     const row = (k: string, v: string) => `<div class="row"><b>${k}</b><s>${v}</s></div>`;
     let html = '<h4>本局属性</h4>';
     html += row('伤害', String(Math.round(this.dmg)));
@@ -3312,6 +3376,15 @@ export class Game {
         this.elTheme.textContent = `天敌 ${key}`;
         this.elTheme.style.background = td.css;
         this.elTheme.style.display = 'block';
+      }
+    }
+    // 地形词条常驻在天敌下面：和 toast 同步出现，玩家全程都能确认这颗星球难走在哪
+    if (this.entryTold && this.terrainEntry) {
+      const ed = TERRAIN_ENTRIES[this.terrainEntry];
+      if (this.elEntry.textContent !== `地形 ${ed.name}`) {
+        this.elEntry.textContent = `地形 ${ed.name}`;
+        this.elEntry.style.background = ed.css;
+        this.elEntry.style.display = 'block';
       }
     }
     // 终局倒计时：让玩家知道这一局有终点，而不是无限刷怪

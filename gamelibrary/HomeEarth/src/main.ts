@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Planet } from './planet/terrain';
+import { Planet, type TerrainEntryId } from './planet/terrain';
 import { DayNight } from './planet/daynight';
 import { Player } from './player/player';
 import { FollowCamera } from './player/camera';
@@ -25,14 +25,18 @@ const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 2500);
 const nextSeed = sessionStorage.getItem('homeEarthNextSeed');
 const nextTint = sessionStorage.getItem('homeEarthNextTint');
 const nextLv = sessionStorage.getItem('homeEarthPlanetLv');
+const nextEntry = sessionStorage.getItem('homeEarthNextEntry');
 sessionStorage.removeItem('homeEarthNextSeed');
 sessionStorage.removeItem('homeEarthNextTint');
 sessionStorage.removeItem('homeEarthPlanetLv');
+sessionStorage.removeItem('homeEarthNextEntry');
 const planetSeed = nextSeed ? Number(nextSeed) : 7;
 const planetTint = nextTint ? Number(nextTint) : 0;
 const planetLv = nextLv ? Number(nextLv) : 0;
+// 地形词条（支柱 E）：首局固定 null（默认大陆教学局），从第 1 次「前往下一星球」起才随机抽
+const planetEntry = (nextEntry as TerrainEntryId | null) ?? null;
 
-const planet = new Planet(planetSeed, planetTint);
+const planet = new Planet(planetSeed, planetTint, planetEntry);
 scene.add(planet.group);
 
 const weather = new Weather(PLANET_R);
@@ -43,7 +47,7 @@ const player = new Player(planet);
 player.spawn();
 scene.add(player.group);
 
-const game = new Game(scene, planet, player, camera, weather, planetLv);
+const game = new Game(scene, planet, player, camera, weather, planetLv, planetEntry);
 (window as any).__game = game; // TEMP-DEBUG: 敌人骨骼动画回归验证用，验证后移除
 const dayNight = new DayNight(scene);
 (window as any).__dayNight = dayNight; // TEMP-DEBUG: 怪物染色评估用，验证后移除
