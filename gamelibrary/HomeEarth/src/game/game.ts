@@ -120,8 +120,18 @@ export const THEMES: Record<ThemeId, { name: string; css: string; kind: Kind; to
   },
 };
 
-/** 升级卡的类型：每条卡必须归入一类，stat 类不许超过池子 40% */
-type Tag = 'counter' | 'decision' | 'stat';
+/**
+ * 主题强度（themeIntensity）跨过 0.5 / 1.0 两个阈值时各弹一次播报，
+ * 让玩家感知到「这局的天敌在场上真的会变本加厉」，不是开局认完怂就一成不变。
+ */
+const THEME_ESCALATE: Record<ThemeId, { mid: string; full: string }> = {
+  burn: { mid: '野火开始蔓延：飞蛾死后会留下一小片灼烧余烬', full: '野火全面蔓延：飞蛾更密集、吐火更勤' },
+  shell: { mid: '硬壳开始成群：甲虫冲撞更快，僵直窗口也更短', full: '硬壳全面武装：甲虫能二连冲，一步慢就要再吃一下' },
+  rot: { mid: '腐毒开始扩散：毒池会向外蔓延，别在原地纠结', full: '腐毒彻底失控：喷吐者三连发，毒池疯狂扩张' },
+};
+
+/** 升级卡的类型：每条卡必须归入一类，stat 类不许超过池子 40%；weapon 是独立成长的副武器（见 §3.6） */
+type Tag = 'counter' | 'decision' | 'stat' | 'weapon';
 
 interface Upgrade {
   id: string;
@@ -138,6 +148,8 @@ interface Upgrade {
   counter?: ThemeId;
   /** 卡面预览：显示成「18 → 23」这样的一行，让数值成长看得见 */
   previews?: (g: Game) => string[];
+  /** 副武器「进化」卡的前置条件：满足才会进入候选池，不满足则完全不出现 */
+  requires?: (g: Game) => boolean;
 }
 
 /**
@@ -164,6 +176,25 @@ const UPGRADES: Upgrade[] = [
     desc: '可进入毒池、毒伤减半；代价：拾取范围 -20%',
     previews: (g) => [`毒伤 ${Math.round(100 * Math.pow(0.5, g.mask))}% → ${Math.round(50 * Math.pow(0.5, g.mask))}%`],
     apply: (g) => { g.mask += 1; g.s.pick *= 0.8; },
+  },
+  // ── counter 进化：三张解法卡练满后解锁的质变，呼应 w_xxx_evo 的副武器进化机制 ──
+  {
+    id: 'k_shell_evo', icon: '破', name: '破甲', color: '#e8b82c', max: 1, tag: 'counter', counter: 'shell',
+    requires: (g) => g.lv('k_shell') >= 3,
+    desc: '碎甲锤进化：正面命中硬壳有 25% 几率打出不打折的真实伤害',
+    apply: (g) => { g.shellEvo = true; },
+  },
+  {
+    id: 'k_wet_evo', icon: '域', name: '湿身领域', color: '#3f9fd8', max: 1, tag: 'counter', counter: 'burn',
+    requires: (g) => g.lv('k_wet') >= 3,
+    desc: '水囊进化：角色周身 3 米内的飞蛾持续保持「已浇灭」，不用再追着打水弹',
+    apply: (g) => { g.wetAuraEvo = true; },
+  },
+  {
+    id: 'k_mask_evo', icon: '噬', name: '以毒攻毒', color: '#7ccf5a', max: 1, tag: 'counter', counter: 'rot',
+    requires: (g) => g.lv('k_mask') >= 3,
+    desc: '解毒面罩进化：站在毒池里时，反过来对池内敌人造成持续毒伤',
+    apply: (g) => { g.maskEvo = true; },
   },
   // ── decision：改变一个明确的取舍 ──
   {
@@ -240,6 +271,33 @@ const UPGRADES: Upgrade[] = [
     desc: '命中时爆开，波及周围敌人',
     apply: (g) => { g.s.splash += 1; },
   },
+  // ── weapon：独立成长的副武器。前三件复用已有机制练满后触发质变进化，
+  // 「追踪种子」则是把此前完全没有卡能点出来的 s.homing 字段变成一件真正能拿到的副武器 ──
+  {
+    id: 'w_seed', icon: '种', name: '追踪种子', color: '#4fc3b4', max: 3, tag: 'weapon',
+    desc: '周期性发射 1 颗自动追踪的种子弹；所有子弹同时获得追踪能力',
+    previews: (g) => [`追踪强度 ${g.s.homing} → ${g.s.homing + 1}`],
+    apply: (g) => { g.s.homing += 1; },
+  },
+  {
+    id: 'w_orbit_evo', icon: '黑', name: '黑洞西瓜', color: '#2a7a4a', max: 1, tag: 'weapon',
+    requires: (g) => g.lv('d_orbit') >= 4,
+    desc: '环绕西瓜进化：命中附带吸附力拉近敌人，伤害倍率 1.2x → 1.6x',
+    cost: '移速再 -10%',
+    apply: (g) => { g.orbBlackhole = true; g.s.speed *= 0.9; },
+  },
+  {
+    id: 'w_nova_evo', icon: '焦', name: '焦土震击', color: '#8a4a1a', max: 1, tag: 'weapon',
+    requires: (g) => g.lv('s_nova') >= 3,
+    desc: '大地震击进化：冲击波过后留下 4 秒灼烧地面持续伤害，冷却 6s → 5s',
+    apply: (g) => { g.novaScorch = true; },
+  },
+  {
+    id: 'w_splash_evo', icon: '投', name: '追加投弹', color: '#c0562a', max: 1, tag: 'weapon',
+    requires: (g) => g.lv('s_splash') >= 3,
+    desc: '溅射果汁进化：每 3.5 秒自动抛出 1 颗独立果实，不依赖主武器命中',
+    apply: (g) => { g.splashLob = true; },
+  },
 ];
 
 /**
@@ -297,6 +355,16 @@ interface Chest {
   arrow: HTMLElement;
   badge: THREE.Sprite;
   sparkT: number;
+}
+
+/** 焦土震击（副武器进化）留下的灼烧圈 */
+interface ScorchZone {
+  dir: THREE.Vector3;
+  /** 剩余存在时间 */
+  t: number;
+  rad: number;
+  /** 距离下一次结算伤害还有多久 */
+  tickCd: number;
 }
 
 interface MetaDef {
@@ -365,6 +433,7 @@ const _q = new THREE.Quaternion();
 const _sp = new THREE.Vector3();
 const _col = new THREE.Vector3();
 const _spitT = new THREE.Vector3();
+const _side = new THREE.Vector3();
 const _rr = new THREE.Vector3();
 const _rt = new THREE.Vector3();
 const _ockA = new THREE.Vector3();
@@ -464,6 +533,8 @@ export class Game {
   private orbAngle = 0;
   private aimT = new THREE.Vector3();
   private counts: Record<string, number> = {};
+  /** 某张升级卡当前叠了几层；供「进化卡」的 requires 判断前置武器是否已练满 */
+  lv(id: string): number { return this.counts[id] ?? 0; }
   private choices: Upgrade[] = [];
   /** 契约带来的承伤倍率（宝箱代价），由 CONTRACTS 直接改 */
   takenMul = 1;
@@ -479,6 +550,16 @@ export class Game {
   private wetT2 = new WeakMap<Enemy, number>();
   /** 已抽到过的主题提示，避免重复播报 */
   private themeTold = false;
+  /** 主题强度 0..1，随时间爬升（节奏对齐换季），驱动同一主题「越打越凶」的阶段性变化 */
+  themeIntensity = 0;
+  private themeMidTold = false;
+  private themeFullTold = false;
+  /** k_shell_evo：正面命中硬壳有概率打出不打折的真实伤害 */
+  shellEvo = false;
+  /** k_wet_evo：角色周身持续给飞蛾续上「已浇灭」状态 */
+  wetAuraEvo = false;
+  /** k_mask_evo：站在毒池里反过来腐蚀池内敌人 */
+  maskEvo = false;
   /** 本局已经做过几次升级选择（用于「前 3 次必出解法卡」） */
   private upPicks = 0;
   /** 狂战之心层数：每层每 5 秒流失 2 点生命 */
@@ -489,6 +570,16 @@ export class Game {
   private comboT = 0;
   private maxCombo = 0;
   private novaCd = 6;
+  /** w_orbit_evo：环绕西瓜进化为黑洞西瓜（吸附+更高伤害倍率） */
+  orbBlackhole = false;
+  /** w_nova_evo：大地震击进化，冲击波额外留下灼烧圈 */
+  novaScorch = false;
+  private scorch: ScorchZone[] = [];
+  /** w_splash_evo：溅射果汁进化，解锁独立周期投弹 */
+  splashLob = false;
+  private lobCd = 3.5;
+  /** 追踪种子（w_seed）独立发射节奏，不占用主武器 fireCd */
+  private seedCd = 1.6;
   private nextElite = 55;
   private lastNextHtml = '';
   private dmgNums = 0;
@@ -500,6 +591,8 @@ export class Game {
   private spool: InstPool;
   private nextBoss = 180;
   private bossN = 0;
+  /** 上一只普通 Boss 用过的形态（1=召唤者/2=践踏者），用来保证连续两只 Boss 不重复 */
+  private lastBossForm = 0;
   /** 已完整撑过的季节数 0..4；集满 4（一整年）才会解锁终局 Boss */
   private seasonIdx = 0;
   /** 四季徽章：按春夏秋冬顺序点亮，单局内收集，死亡/重开就清零 */
@@ -523,12 +616,18 @@ export class Game {
   private swarmLeft = 0;
   private swarmAcc = 0;
   private pools: { dir: THREE.Vector3; life: number; r: number; mesh: THREE.Mesh }[] = [];
+  /** 野火主题强度过半后，moth 死亡留下的小片灼烧地面，复用 pools 同一套 Drape 贴地写法 */
+  private burnZones: { dir: THREE.Vector3; life: number; r: number; mesh: THREE.Mesh }[] = [];
   private glowPool: InstPool;
   private heartPool: InstPool;
   private xpHitT = 0;
   private high = false;
   private wetT = 0;
   private poisonT = 0;
+  /** 灼烧余烬的命中反馈节流，写法同 poisonT */
+  private burnT = 0;
+  /** 以毒攻毒（maskEvo）对池内敌人的持续伤害节流，按敌人分别计时 */
+  private maskT = new WeakMap<Enemy, number>();
   /** 当前地形提示，显示在左上角 */
   terrainTag = '';
   /** 太阳方向（由 main 每帧注入），用于暗面出怪与背光面变暗 */
@@ -865,6 +964,7 @@ export class Game {
   private step(dt: number) {
     const p = this.p;
     this.time += dt;
+    this.themeIntensityStep();
     this.hp = Math.min(this.s.maxHp, this.hp + this.s.regen * dt);
     this.invuln = Math.max(0, this.invuln - dt);
     this.comboT -= dt;
@@ -886,6 +986,7 @@ export class Game {
       }
     }
     this.poolStep(dt);
+    this.burnZoneStep(dt);
 
     if (p.dashing) {
       // 冲刺拖尾：沿途留下尘雾和白光
@@ -904,9 +1005,12 @@ export class Game {
     this.spitStep(dt);
     this.dyingStep(dt);
     this.fireStep(dt);
+    this.seedStep(dt);
+    this.lobStep(dt);
     this.bulletStep(dt);
     this.orbStep(dt);
     this.novaStep(dt);
+    this.scorchStep(dt);
     this.ultStep(dt);
     this.reap();
     this.gemStep(dt);
@@ -1118,6 +1222,23 @@ export class Game {
     this.theme = ids[Math.floor(Math.random() * ids.length)];
     const d = THEMES[this.theme];
     this.toast(d.told, d.css);
+  }
+
+  /**
+   * 主题强度随时间线性爬升，节奏对齐两个换季（SEASON_LEN*2 到顶），
+   * 跨过 0.5 / 1.0 阈值各播报一次，让同一个主题在残局明显比开局更凶。
+   */
+  private themeIntensityStep() {
+    const prev = this.themeIntensity;
+    this.themeIntensity = Math.min(1, this.time / (SEASON_LEN * 2));
+    if (prev < 0.5 && this.themeIntensity >= 0.5 && !this.themeMidTold) {
+      this.themeMidTold = true;
+      this.toast(THEME_ESCALATE[this.theme].mid, THEMES[this.theme].css);
+    }
+    if (prev < 1 && this.themeIntensity >= 1 && !this.themeFullTold) {
+      this.themeFullTold = true;
+      this.toast(THEME_ESCALATE[this.theme].full, THEMES[this.theme].css);
+    }
   }
 
   private toast(msg: string, color: string) {
@@ -1336,10 +1457,14 @@ export class Game {
     // 普通 Boss 在终局之后不再刷新：否则新 Boss 会把 this.boss 顶掉，终局 Boss 的引用就丢了
     if (!this.finale && t >= this.nextBoss) {
       this.nextBoss += 180;
-      this.spawn(false, true);
+      const b = this.spawn(false, true);
       this.bossN++;
       sfx.boss();
-      this.toast('Boss 来袭！ 小心它的冲锋', '#a02a6a');
+      // 三种形态各自提示要害：冲锋者防冲撞，召唤者防杂兵淹没，践踏者防贴脸砸地
+      const hint = b?.form === 1 ? 'Boss 来袭！ 它在远处召唤杂兵，别被淹没'
+        : b?.form === 2 ? 'Boss 来袭！ 贴身蓄力后会原地砸地，躲开红圈'
+        : 'Boss 来袭！ 小心它的冲锋';
+      this.toast(hint, '#a02a6a');
     }
     // 四季徽章：完整撑过一季（还活着）就点亮对应徽章；集满 4 个才解锁终局 Boss
     const crossed = Math.min(4, Math.floor(t / SEASON_LEN));
@@ -1412,31 +1537,45 @@ export class Game {
     }
   }
 
-  private spawn(elite: boolean, boss = false, force?: Kind, ang?: number, rad?: number): Enemy | null {
+  private spawn(elite: boolean, boss = false, force?: Kind, ang?: number, rad?: number, anchorDir?: THREE.Vector3, anchorHeading?: THREE.Vector3): Enemy | null {
     const t = this.time;
     const r = Math.random();
     let kind: Kind = 'bug';
     if (force) kind = force;
     else if (boss) kind = 'boss';
     else if (elite) kind = Math.random() < 0.5 ? 'beetle' : 'bug';
-    else if (t > 60 && r < Math.min(0.22, 0.05 + t / 900)) kind = 'beetle';
-    else if (t > 25 && r < 0.35) kind = 'moth';
+    // 主题强度越高，当季天敌的直接刷新概率再加码，叠加在下面的「基础小怪→天敌」置换之上
+    else if (t > 60 && r < Math.min(0.22, 0.05 + t / 900) + (this.theme === 'shell' ? this.themeIntensity * 0.1 : 0)) kind = 'beetle';
+    else if (t > 25 && r < 0.35 + (this.theme === 'burn' ? this.themeIntensity * 0.15 : 0)) kind = 'moth';
     if (!boss && !elite && !force && t > 90 && Math.random() < 0.09) kind = 'boar';
     // 本局主题：基础小怪换成该主题的兵种，天敌要占满视野才谈得上「克制」
     if (!boss && !force && (kind === 'bug' || kind === THEMES[this.theme].kind)) kind = THEMES[this.theme].kind;
     if (!boss && !elite && !force && kind === 'bug' && t > 40 && Math.random() < 0.12) kind = 'spitter';
 
+    // Boss 形态：终局 Boss 固定从践踏者（2）起手，残血过半才会被 ai() 的狂暴检测改写成冲锋者（0）；
+    // 普通 Boss#1（bossN===0）固定冲锋者，之后每一只从召唤者/践踏者里挑一个不同于上一只的形态
+    let form = 0;
+    if (boss) {
+      if (this.finale) form = 2;
+      else if (this.bossN > 0) {
+        const pick = [1, 2].filter((f) => f !== this.lastBossForm);
+        form = pick[Math.floor(Math.random() * pick.length)] ?? (Math.random() < 0.5 ? 1 : 2);
+      }
+      this.lastBossForm = form;
+    }
+
     const def = KINDS[kind];
     const b = buildEnemy(kind);
-    const hpMul = (boss ? 1 + this.bossN * 0.7 : (1 + t / 240) * (elite ? 5 : 1)) * (1 + this.planetLv * 0.1);
+    const hpMul = (boss ? (1 + this.bossN * 0.7) * (this.finale ? 1.4 : 1) : (1 + t / 240) * (elite ? 5 : 1)) * (1 + this.planetLv * 0.1);
     const hp = def.hp * hpMul;
     const e: Enemy = {
       kind, dir: new THREE.Vector3(), tan: new THREE.Vector3(), hp, maxHp: hp,
       speed: def.speed * (0.9 + Math.random() * 0.2) * (1 + Math.min(0.35, t / 500)) * (elite ? 0.85 : 1),
       radius: def.radius * (elite ? 1.5 : 1), dmg: def.dmg * (1 + t / 520) * (elite ? 1.4 : 1) * (1 + this.planetLv * 0.08), xp: def.xp * (elite ? 8 : 1),
-      ...b, flash: 0, knock: 0, phase: Math.random() * 6, orbCd: 0, elite, squash: 0,
+      ...b, flash: 0, knock: 0, phase: Math.random() * 6, orbCd: 0, side: Math.random() < 0.5 ? 1 : -1, elite, squash: 0,
       cd: boss ? 3 : 1.5 + Math.random() * 2, state: 0, st: 0, gh: 1, wet: false,
       baseColor: def.color, lit: 1, turn: def.turn, hitPulse: false,
+      form, cd2: boss ? 4 : 0, summoned: false, enraged: false,
     };
     if (elite) {
       b.group.scale.multiplyScalar(1.5);
@@ -1445,8 +1584,8 @@ export class Game {
       setGlow(e, 'elite');
     }
     // 常规刷怪与精英只从暗面爬上来；Boss 与脚本事件（怪潮/包围）不受限制
-    const darkOnly = !boss && !elite && ang === undefined;
-    if (!this.place(e, ang, rad, darkOnly)) {
+    const darkOnly = !boss && !elite && ang === undefined && !anchorDir;
+    if (!this.place(e, ang, rad, darkOnly, anchorDir, anchorHeading)) {
       e.mats.forEach((m) => m.dispose());
       e.shadow.geometry.dispose();
       return null;
@@ -1462,20 +1601,22 @@ export class Game {
   }
 
   /**
-   * 把敌人放到玩家前方地平线附近的陆地上。
+   * 把敌人放到玩家（或 anchorDir/anchorHeading 指定的锚点，如召唤者 Boss 身边）前方地平线附近的陆地上。
    * darkOnly：只允许出现在背光面（暗面），让「背光面出怪」成为真实威胁；
    * 找不到合适暗面再退化为任意方向，避免敌人生成被卡死。
    */
-  private place(e: Enemy, ang?: number, rad?: number, darkOnly = false): boolean {
+  private place(e: Enemy, ang?: number, rad?: number, darkOnly = false, anchorDir?: THREE.Vector3, anchorHeading?: THREE.Vector3): boolean {
+    const baseDir = anchorDir ?? this.p.dir;
+    const baseHeading = anchorHeading ?? this.p.heading;
     const tries = darkOnly ? 16 : 6;
     for (let pass = 0; pass < (darkOnly ? 2 : 1); pass++) {
       for (let i = 0; i < tries; i++) {
-        if (ang === undefined) randomTangent(this.p.dir, e.tan);
-        else e.tan.copy(this.p.heading).applyQuaternion(_q.setFromAxisAngle(this.p.dir, ang));
-        e.dir.copy(this.p.dir);
+        if (ang === undefined) randomTangent(baseDir, e.tan);
+        else e.tan.copy(baseHeading).applyQuaternion(_q.setFromAxisAngle(baseDir, ang));
+        e.dir.copy(baseDir);
         rotateAlong(e.dir, e.tan, rad ?? 0.62 + Math.random() * 0.18);
         if (this.planet.heightAt(e.dir) <= -0.3) continue;
-        // 这个暗面限制只该管 darkOnly 的常规刷怪；Boss/精英/脚本事件走的是非 darkOnly 单 pass，
+        // 这个暗面限制只该管 darkOnly 的常规刷怪；Boss/精英/脚本事件/锚点召唤走的是非 darkOnly 单 pass，
         // 不加 darkOnly 判断会把它们也锁进暗面——玩家白天站着时终局 Boss 永远落不了地。
         if (pass === 0 && darkOnly && e.dir.dot(this.sun) > 0.35) continue;
         return true;
@@ -1487,8 +1628,9 @@ export class Game {
     return false;
   }
 
-  /** 特殊敌人的行为，返回前进速度系数（负数 = 后退） */
-  private ai(e: Enemy, dt: number): number {
+  /** 特殊敌人的行为，返回 { mv: 前进速度系数（负数=后退）, strafe: 侧向速度系数 }；
+   *  strafe 的方向由 e.dir × e.tan 决定，在 enemyStep() 里作为独立的一次旋转叠加到 mv 之上 */
+  private ai(e: Enemy, dt: number): { mv: number; strafe: number } {
     const p = this.p;
     const lock = e.state === 2 || (e.kind === 'boar' && e.state >= 1 && !(e.state === 1 && e.st > 0.35));
     // 面朝：只转向玩家，绝不瞬移。跑到球背面的敌人得自己沿大圆爬回来
@@ -1507,22 +1649,104 @@ export class Game {
         e.flash = Math.max(e.flash, 0.35);
         e.squash = 0.5;
         if (e.st <= 0) {
-          this.spit(e, e.tan, 8 * (1 + this.time / 520), true);
+          const perHit = 8 * (1 + this.time / 520);
+          if (this.theme === 'rot' && this.themeIntensity >= 0.5) {
+            // 腐毒主题强度过半：单发吐毒变三连发，扇面散开，单发伤害打折换总威胁面变大
+            for (let k = -1; k <= 1; k++) {
+              this.spit(e, _spitT.copy(e.tan).applyQuaternion(_q.setFromAxisAngle(e.dir, k * 0.28)), perHit * 0.75, true);
+            }
+          } else {
+            this.spit(e, e.tan, perHit, true);
+          }
           e.state = 0;
           e.cd = 2.2 + Math.random();
         }
-        return 0;
+        return { mv: 0, strafe: 0 };
       }
-      if (e.cd <= 0 && d < 22) { e.state = 1; e.st = 0.45; return 0; }
-      return d > 14 ? 1 : d < 9 ? -0.9 : 0.15; // 保持在 9~14 米处远程输出
+      if (e.cd <= 0 && d < 22) { e.state = 1; e.st = 0.45; return { mv: 0, strafe: 0 }; }
+      return { mv: d > 14 ? 1 : d < 9 ? -0.9 : 0.15, strafe: 0 }; // 保持在 9~14 米处远程输出
     }
 
     if (e.kind === 'boss') {
+      // 终局 Boss 专属：残血过半触发一次性阶段切换——形态2（践踏者）直接改写成
+      // 形态0（冲锋者），且冲锋结束后会额外召唤 1 只杂兵，组合成最终阶段的夹击；
+      // 无缝切换，不加无敌真空期
+      if (this.finaleBoss === e && !e.enraged && e.hp <= e.maxHp * 0.5) {
+        e.enraged = true;
+        e.form = 0;
+        e.state = 0;
+        e.cd = 1.4;
+        if (e.tele) e.tele.visible = false;
+        this.world(e.dir, 1.6 * e.group.scale.y, _sp);
+        this.fx.burst(_sp, 0x0a0a12, 32, 15, 0.55, 0.75);
+        this.fx.burst(_sp, 0xff2a4a, 22, 12, 0.4, 0.6);
+        this.shake = Math.max(this.shake, 1);
+        this.hitStop = Math.max(this.hitStop, 0.3);
+        this.kick = Math.max(this.kick, 1.6);
+        sfx.boss();
+        this.toast('Boss 残血狂暴！ 冲锋 + 召唤双重夹击', '#a02a6a');
+      }
+
+      if (e.form === 1) {
+        // 形态1·召唤者：和玩家保持 6~10 米远程距离，e.cd 管召唤节奏（环形落地 2 只 bug），
+        // e.cd2 管三连扇形吐毒节奏，两条冷却各走各的
+        e.cd2 -= dt;
+        if (e.cd <= 0) { e.cd = 4.5; this.summonRing(e, 2); }
+        if (e.state === 1) {
+          e.st -= dt;
+          e.flash = Math.max(e.flash, 0.35);
+          if (e.st <= 0) {
+            for (let k = -1; k <= 1; k++) {
+              this.spit(e, _spitT.copy(e.tan).applyQuaternion(_q.setFromAxisAngle(e.dir, k * 0.3)), 10, true);
+            }
+            e.state = 0;
+            e.cd2 = 6;
+          }
+          return { mv: 0, strafe: 0 };
+        }
+        if (e.cd2 <= 0 && d < 22) { e.state = 1; e.st = 0.4; return { mv: 0, strafe: 0 }; }
+        return { mv: d > 10 ? 1 : d < 6 ? -0.6 : 0.15, strafe: 0 };
+      }
+
+      if (e.form === 2) {
+        // 形态2·践踏者：贴身蓄力 → 原地砸地 AOE → 僵直，纯范围判定，没有位移冲锋
+        if (e.state === 1) {
+          e.st -= dt;
+          if (e.tele) {
+            this.updateStompTele(e, 5);
+            e.tele.visible = true;
+            (e.tele.material as THREE.MeshBasicMaterial).opacity = 0.26 + 0.2 * Math.sin(this.time * 22);
+          }
+          e.flash = Math.max(e.flash, 0.35);
+          if (e.st <= 0) {
+            if (e.tele) e.tele.visible = false;
+            e.state = 3;
+            e.st = 0.6;
+            this.shake = Math.max(this.shake, 0.6);
+            this.world(e.dir, 1.2, _sp);
+            this.fx.ring(_sp, 0xff5a3a, 28, 13, 0.3, 0.5);
+            if (this.invuln <= 0 && dist(e.dir, p.dir) < 5 && !(!p.grounded && p.height - this.planet.heightAt(p.dir) > 1.3)) {
+              this.hurt(20);
+            }
+          }
+          return { mv: 0, strafe: 0 };
+        }
+        if (e.state === 3) {
+          e.st -= dt;
+          e.squash = Math.max(e.squash, 0.3);
+          if (e.st <= 0) { e.state = 0; e.cd = 2.6; }
+          return { mv: 0, strafe: 0 };
+        }
+        if (e.cd <= 0 && d < 6) { e.state = 1; e.st = 1.0; return { mv: 0, strafe: 0 }; }
+        return { mv: 1, strafe: 0 };
+      }
+
+      // 形态0·冲锋者：蓄力 → 冲锋 → 8 向放射毒液 → 硬直，是教学基准形态，普通 Boss#1 固定用它
       if (e.state === 1) {
         e.st -= dt;
         e.flash = Math.max(e.flash, 0.4 + 0.3 * Math.sin(this.time * 30));
         if (e.st <= 0) { e.state = 2; e.st = 0.7; }
-        return 0;
+        return { mv: 0, strafe: 0 };
       }
       if (e.state === 2) {
         e.st -= dt;
@@ -1534,11 +1758,13 @@ export class Game {
             this.spit(e, _spitT.copy(e.tan).applyQuaternion(_q.setFromAxisAngle(e.dir, (k * Math.PI) / 4)), 14);
           }
           this.shake = Math.max(this.shake, 0.5);
+          // 终局 Boss 狂暴之后：冲锋结束顺带召唤 1 只杂兵，逼玩家在冲锋间隙也不能摸鱼
+          if (e.enraged) this.summonRing(e, 1);
         }
-        return 4.4;
+        return { mv: 4.4, strafe: 0 };
       }
-      if (e.cd <= 0) { e.state = 1; e.st = 0.8; return 0; }
-      return 1;
+      if (e.cd <= 0) { e.state = 1; e.st = 0.8; return { mv: 0, strafe: 0 }; }
+      return { mv: 1, strafe: 0 };
     }
     if (e.kind === 'boar') {
       // 野猪：锁定 → 地面红条预警 → 直线冲锋 → 撞空后眩晕（受到的伤害 ×1.5）
@@ -1551,7 +1777,7 @@ export class Game {
         }
         e.flash = Math.max(e.flash, 0.3);
         if (e.st <= 0) { e.state = 2; e.st = 1.0; }
-        return 0;
+        return { mv: 0, strafe: 0 };
       }
       if (e.state === 2) {
         e.st -= dt;
@@ -1561,18 +1787,64 @@ export class Game {
           e.st = 1.3;
           this.fx.burst(this.world(e.dir, 1.2, _sp), 0xe8dcc0, 12, 6, 0.4, 0.5);
         }
-        return 5.2;
+        return { mv: 5.2, strafe: 0 };
       }
       if (e.state === 3) {
         e.st -= dt;
         e.squash = Math.max(e.squash, 0.3);
         if (e.st <= 0) { e.state = 0; e.cd = 2.8 + Math.random() * 1.5; }
-        return 0;
+        return { mv: 0, strafe: 0 };
       }
-      if (e.cd <= 0 && d < 20 && d > 6) { e.state = 1; e.st = 0.95; return 0; }
-      return 1;
+      if (e.cd <= 0 && d < 20 && d > 6) { e.state = 1; e.st = 0.95; return { mv: 0, strafe: 0 }; }
+      return { mv: 1, strafe: 0 };
     }
-    return 1;
+    if (e.kind === 'beetle') {
+      // 装甲虫：顶盾蓄力 → 直线冲撞 → 撞空僵直（僵直期正面减伤失效，见 bulletStep 的 beetle 分支）
+      // 硬壳主题强度过半：冲撞更快、僵直更短，且撞空后有概率不等常规 cd 直接衔接第二次冲撞（二连冲）
+      const shellHot = this.theme === 'shell' && this.themeIntensity >= 0.5;
+      if (e.state === 1) {
+        e.st -= dt;
+        e.flash = Math.max(e.flash, 0.3);
+        if (e.st <= 0) { e.state = 2; e.st = 0.75; }
+        return { mv: 0, strafe: 0 };
+      }
+      if (e.state === 2) {
+        e.st -= dt;
+        if (e.st <= 0) {
+          e.state = 3;
+          e.st = shellHot ? 0.7 : 1.1;
+          this.shake = Math.max(this.shake, 0.2);
+        }
+        return { mv: 3.6 + (this.theme === 'shell' ? this.themeIntensity * 1.4 : 0), strafe: 0 };
+      }
+      if (e.state === 3) {
+        e.st -= dt;
+        e.squash = Math.max(e.squash, 0.3);
+        if (e.st <= 0) {
+          if (shellHot && Math.random() < 0.5) { e.state = 1; e.st = 0.6; }
+          else { e.state = 0; e.cd = 2.6 + Math.random() * 1.2; }
+        }
+        return { mv: 0, strafe: 0 };
+      }
+      if (e.cd <= 0 && d < 11 && d > 3) { e.state = 1; e.st = 0.6; return { mv: 0, strafe: 0 }; }
+      return { mv: 1, strafe: 0 };
+    }
+    if (e.kind === 'moth') {
+      // 折线逼近：e.side 周期性翻转制造 Z 字飘移；贴近玩家时偶发一记侧向急闪
+      if (e.st > 0) {
+        e.st -= dt;
+        return { mv: 1, strafe: e.side * 2.4 };
+      }
+      if (e.cd <= 0) { e.side = -e.side; e.cd = 0.45 + Math.random() * 0.4; }
+      if (d < 9 && Math.random() < dt * 0.7) e.st = 0.22;
+      return { mv: 1, strafe: e.side * 0.6 };
+    }
+    if (e.kind === 'bug') {
+      // 包抄：贴近后不再脸贴脸硬怼，往侧翼绕；挨打会把绕行方向甩到另一侧（见 damage()）
+      const strafe = d < 5 ? e.side * 0.85 : d < 9 ? e.side * 0.4 : 0;
+      return { mv: 1, strafe };
+    }
+    return { mv: 1, strafe: 0 };
   }
 
   private addPool(dir: THREE.Vector3) {
@@ -1608,6 +1880,27 @@ export class Game {
     e.tele.geometry = new Drape(this.planet, e.dir, e.tan, Math.max(e.gh, -0.15), e.group.scale.x).strip(3.2, 18, 3.1, 0.22);
   }
 
+  /** 践踏者 Boss（形态2）砸地预警：圆心就是 Boss 自己脚下，和冲锋条的长条不同，这里铺一整块贴地圆盘 */
+  private updateStompTele(e: Enemy, rad: number) {
+    if (!e.tele) return;
+    e.tele.geometry.dispose();
+    e.tele.geometry = new Drape(this.planet, e.dir, e.tan, Math.max(e.gh, -0.15), e.group.scale.x).disc(rad, 0.22, 32, 6);
+  }
+
+  /** 召唤者 Boss（形态1）/ 终局 Boss 狂暴后的组合技：以 boss 为圆心环形落地 n 只 bug，
+   *  专属紫色染色（见 setGlow 的 'summoned' 分支）提醒玩家这不是该优先打的目标 */
+  private summonRing(boss: Enemy, n: number) {
+    for (let k = 0; k < n; k++) {
+      const ang = (k / n) * Math.PI * 2 + Math.random() * 0.5;
+      const rad = (3 + Math.random() * 2) / R;
+      const ne = this.spawn(false, false, 'bug', ang, rad, boss.dir, boss.tan);
+      if (!ne) continue;
+      ne.summoned = true;
+      setGlow(ne, 'summoned');
+      this.fx.burst(this.world(ne.dir, 1, _sp), 0x7a52d6, 10, 6, 0.3, 0.45);
+    }
+  }
+
   /** 毒圈：持续掉血，提醒玩家别站在原地 */
   private poolStep(dt: number) {
     const p = this.p;
@@ -1622,7 +1915,21 @@ export class Game {
       const k = Math.min(1, q.life / 0.8, (3.6 - q.life) / 0.25);
       q.mesh.scale.set(0.8 + 0.2 * k, 1, 0.8 + 0.2 * k);
       (q.mesh.material as THREE.MeshBasicMaterial).opacity = 0.18 + 0.42 * k;
-      if (dist(q.dir, p.dir) < q.r) inPool = true;
+      const playerIn = dist(q.dir, p.dir) < q.r;
+      if (playerIn) inPool = true;
+      // 以毒攻毒（k_mask_evo）：玩家站在池里时，反过来对池内敌人上持续毒伤
+      if (playerIn && this.maskEvo) {
+        for (const e of this.enemies) {
+          if (e.hp <= 0 || dist(e.dir, q.dir) >= q.r) continue;
+          const mt = (this.maskT.get(e) ?? 0) - dt;
+          if (mt <= 0) {
+            this.damage(e, 5, false);
+            this.maskT.set(e, 0.4);
+          } else {
+            this.maskT.set(e, mt);
+          }
+        }
+      }
     }
     if (inPool && this.invuln <= 0) {
       // 解毒面罩：每层毒伤减半（毒池基础 14/秒，没面罩踩进去就是重伤）
@@ -1632,6 +1939,59 @@ export class Game {
       if (this.poisonT <= 0) {
         this.poisonT = 0.25;
         this.fx.burst(this.world(p.dir, 2, _sp), 0xc77dff, 3, 3, 0.25, 0.4);
+      }
+      if (this.hp <= 0 && this.state === 'play') this.die();
+    }
+  }
+
+  /** 野火余烬：主题强度过半后，moth 死亡留下的小片灼烧地面，写法照搬 addPool */
+  private addBurnZone(dir: THREE.Vector3) {
+    if (this.burnZones.length >= 20) this.removeBurnZone(0);
+    const tan = randomTangent(dir, new THREE.Vector3());
+    const baseH = this.planet.heightAt(dir);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xe8452c, transparent: true, opacity: 0.55, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    });
+    const mesh = new THREE.Mesh(new Drape(this.planet, dir, tan, baseH).disc(2, 0.2, 24, 4), mat);
+    mesh.position.copy(dir).multiplyScalar(R + baseH);
+    orient(mesh, dir, tan);
+    mesh.renderOrder = 2;
+    this.scene.add(mesh);
+    this.burnZones.push({ dir: dir.clone(), life: 2.6, r: 2, mesh });
+    this.fx.burst(this.world(dir, 0.5, _sp), 0xff8a3d, 6, 5, 0.3, 0.45);
+  }
+
+  private removeBurnZone(i: number) {
+    const q = this.burnZones[i];
+    this.scene.remove(q.mesh);
+    q.mesh.geometry.dispose();
+    (q.mesh.material as THREE.Material).dispose();
+    this.burnZones.splice(i, 1);
+  }
+
+  /** 灼烧余烬：贴脸收尾飞蛾的玩家，站进去会持续掉一点血——伤害只有毒池的一半，是惩罚不是主威胁 */
+  private burnZoneStep(dt: number) {
+    const p = this.p;
+    let inBurn = false;
+    for (let i = this.burnZones.length - 1; i >= 0; i--) {
+      const q = this.burnZones[i];
+      q.life -= dt;
+      if (q.life <= 0) {
+        this.removeBurnZone(i);
+        continue;
+      }
+      const k = Math.min(1, q.life / 0.6, (2.6 - q.life) / 0.2);
+      q.mesh.scale.set(0.8 + 0.2 * k, 1, 0.8 + 0.2 * k);
+      (q.mesh.material as THREE.MeshBasicMaterial).opacity = 0.15 + 0.4 * k;
+      if (dist(q.dir, p.dir) < q.r) inBurn = true;
+    }
+    if (inBurn && this.invuln <= 0) {
+      this.hp -= 7 * dt;
+      this.burnT -= dt;
+      if (this.burnT <= 0) {
+        this.burnT = 0.25;
+        this.fx.burst(this.world(p.dir, 2, _sp), 0xff8a3d, 3, 3, 0.25, 0.4);
       }
       if (this.hp <= 0 && this.state === 'play') this.die();
     }
@@ -1680,8 +2040,15 @@ export class Game {
   private enemyStep(dt: number) {
     const list = this.enemies;
     for (const e of list) {
-      const mv = this.ai(e, dt);
-      rotateAlong(e.dir, e.tan, (mv * (e.flash > 0.5 && e.state === 0 ? e.speed * 0.5 : e.speed) * this.slowOf(e) * (e.wet && e.state !== 2 ? 0.6 : 1) * dt) / R);
+      const { mv, strafe } = this.ai(e, dt);
+      const spd = e.flash > 0.5 && e.state === 0 ? e.speed * 0.5 : e.speed;
+      const slow = this.slowOf(e) * (e.wet && e.state !== 2 ? 0.6 : 1);
+      rotateAlong(e.dir, e.tan, (mv * spd * slow * dt) / R);
+      if (strafe !== 0) {
+        // 侧向分量沿独立轴旋转，不碰 e.tan 本身——下面的 syncEnemy() 会把 tan 重新投影回新 dir 的切平面
+        _side.crossVectors(e.dir, e.tan).normalize();
+        rotateAlong(e.dir, _side, (strafe * spd * slow * dt) / R);
+      }
       if (e.knock > 0.05) {
         rotateAlong(e.dir, e.tan, (-e.knock * dt) / R);
         e.knock *= Math.exp(-8 * dt);
@@ -1691,6 +2058,10 @@ export class Game {
       if (wt !== undefined) {
         if (wt - dt <= 0) this.wetT2.delete(e);
         else this.wetT2.set(e, wt - dt);
+      }
+      // k_wet_evo·湿身领域：角色周身 3 米内的飞蛾持续续上「已浇灭」，不用再追着喂水弹
+      if (this.wetAuraEvo && e.kind === 'moth' && dist(e.dir, this.p.dir) < 3) {
+        this.wetT2.set(e, Math.max(this.wetT2.get(e) ?? 0, 0.4));
       }
     }
     // 互相挤开，避免叠成一坨
@@ -1735,7 +2106,10 @@ export class Game {
     animateEnemy(e, dt);
     e.flash = Math.max(0, e.flash - dt * 6);
     setGlow(e, e.flash * 0.9);
-    if (e.elite && e.flash <= 0) setGlow(e, 'elite');
+    if (e.flash <= 0) {
+      if (e.elite) setGlow(e, 'elite');
+      else if (e.summoned) setGlow(e, 'summoned');
+    }
   }
 
   // ── 自动瞄准 + 开火
@@ -1834,7 +2208,8 @@ export class Game {
           // 是它刻意调低的转向速度（见 KINDS.beetle.turn）撑起来的弱点判定，其余怪的索敌是直接朝向玩家的，
           // 背刺方向判定在它们身上基本测不准，所以不对通用子弹命中做朝向加减伤
           let mult = 1;
-          if (b.kind === 0 && e.kind === 'beetle') {
+          // 僵直期（撞空后的 state 3）盾牌撤了，正面减伤这层保护跟着失效
+          if (b.kind === 0 && e.kind === 'beetle' && e.state !== 3) {
             const facing = _t.copy(b.tan).addScaledVector(e.dir, -b.tan.dot(e.dir));
             const fromBack = facing.lengthSq() > 1e-6 && facing.normalize().dot(e.tan) < -0.2;
             if (!fromBack) mult = 0.6;
@@ -1909,12 +2284,18 @@ export class Game {
     // 主题 1：燃烧的飞蛾在燃烧状态下减伤，水囊打中它就把火浇灭
     if (e.kind === 'moth' && this.wetT2.get(e) === undefined) dmg *= 0.55;
     // 主题 2：装甲怪正面减伤，碎甲锤专门抵掉这一层
-    if (e.kind === 'beetle' && mult <= 0.8) dmg = base * mult * (crit ? 1.6 : 1) * this.frontMul;
+    if (e.kind === 'beetle' && mult <= 0.8) {
+      // 破甲（k_shell_evo）：25% 几率无视正面减伤，直接打出不打折的真实伤害
+      if (this.shellEvo && Math.random() < 0.25) dmg = base * (crit ? 1.6 : 1);
+      else dmg = base * mult * (crit ? 1.6 : 1) * this.frontMul;
+    }
     if (this.wetPower > 0 && e.kind === 'moth') this.wetT2.set(e, this.wetPower * 0.8);
     e.hp -= dmg;
     e.flash = 1;
     e.squash = 1;
     e.hitPulse = true;
+    // 包抄甩向：小虫挨打就把绕行方向甩到另一侧，逼玩家不断重新判断它会从哪边摸过来
+    if (e.kind === 'bug') e.side = -e.side;
     e.knock = e.kind === 'boss' ? 0.4 : e.elite ? 2 : e.kind === 'beetle' ? 3.5 : 8;
     this.combo++;
     this.comboT = 2.2;
@@ -1961,16 +2342,93 @@ export class Game {
           .addScaledVector(p.heading, (Math.cos(a) * 3.3) / R)
           .addScaledVector(e2, (Math.sin(a) * 3.3) / R)
           .normalize();
-        this.opool.push(_w.copy(od).multiplyScalar(R + p.height + 1.7), 0.7, 0x5fc95a);
+        this.opool.push(_w.copy(od).multiplyScalar(R + p.height + 1.7), 0.7, this.orbBlackhole ? 0x2a7a4a : 0x5fc95a);
         for (const e of this.enemies) {
           if (e.hp > 0 && e.orbCd <= 0 && dist(od, e.dir) < 1.3 + e.radius) {
-            this.damage(e, this.dmg * 1.2, false);
+            this.damage(e, this.dmg * (this.orbBlackhole ? 1.6 : 1.2), false);
             e.orbCd = 0.4;
+            // 黑洞西瓜：命中顺带把敌人往西瓜方向拉一点
+            if (this.orbBlackhole && tangentToward(e.dir, od, _t)) rotateAlong(e.dir, _t, 0.55 / R);
           }
         }
       }
     }
     this.opool.end();
+  }
+
+  /** 追踪种子（w_seed）：独立于主武器 fireCd 的周期发射，命中逻辑复用 bulletStep 的普通子弹 */
+  private seedStep(dt: number) {
+    if (this.s.homing <= 0) return;
+    this.seedCd -= dt;
+    if (this.seedCd > 0) return;
+    this.seedCd = Math.max(0.9, 2.2 - (this.s.homing - 1) * 0.35);
+    const p = this.p;
+    let target: Enemy | null = null;
+    let nd = 999;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = dist(e.dir, p.dir);
+      if (d < nd) { nd = d; target = e; }
+    }
+    const tan = new THREE.Vector3();
+    if (!target || !tangentToward(p.dir, target.dir, tan)) randomTangent(p.dir, tan);
+    const b: Bullet = {
+      dir: p.dir.clone(), tan, life: 0.9, dmg: this.dmg * 0.9,
+      crit: Math.random() < this.s.crit, pierce: 0, hit: new Set(), dead: false, kind: 0, life0: 0.5,
+    };
+    rotateAlong(b.dir, b.tan, 1.2 / R);
+    this.bullets.push(b);
+  }
+
+  /** 追加投弹（w_splash_evo）：不依赖主武器命中，独立周期抛出一颗果实；复用炸弹（kind 1）的飞行与爆炸逻辑 */
+  private lobStep(dt: number) {
+    if (!this.splashLob) return;
+    this.lobCd -= dt;
+    if (this.lobCd > 0) return;
+    this.lobCd = 3.5;
+    const p = this.p;
+    let target: Enemy | null = null;
+    let nd = 999;
+    for (const e of this.enemies) {
+      if (e.hp <= 0) continue;
+      const d = dist(e.dir, p.dir);
+      if (d < 26 && d < nd) { nd = d; target = e; }
+    }
+    const tan = new THREE.Vector3();
+    let dd = 8;
+    if (target && tangentToward(p.dir, target.dir, tan)) dd = nd;
+    else randomTangent(p.dir, tan);
+    const b: Bullet = {
+      dir: p.dir.clone(), tan, life: 0, life0: 0, dmg: this.dmg * 1.3,
+      crit: false, pierce: 0, hit: new Set(), dead: false, kind: 1,
+    };
+    b.life = b.life0 = Math.max(0.2, Math.min(1.2, dd / BOMB_SPEED));
+    rotateAlong(b.dir, b.tan, 1.4 / R);
+    this.bullets.push(b);
+  }
+
+  /** 焦土震击（w_nova_evo）：冲击波原地留下的灼烧圈，持续 4 秒，每 0.5 秒结算一次 */
+  private scorchStep(dt: number) {
+    for (let i = this.scorch.length - 1; i >= 0; i--) {
+      const z = this.scorch[i];
+      z.t -= dt;
+      z.tickCd -= dt;
+      if (z.t <= 0) {
+        this.scorch[i] = this.scorch[this.scorch.length - 1];
+        this.scorch.pop();
+        continue;
+      }
+      if (Math.random() < dt * 4) {
+        this.world(z.dir, 0.3, _sp);
+        this.fx.burst(_sp, 0xff6a2a, 1, 3, 0.3, 0.3);
+      }
+      if (z.tickCd > 0) continue;
+      z.tickCd = 0.5;
+      for (const e of this.enemies) {
+        if (e.hp <= 0 || dist(z.dir, e.dir) > z.rad + e.radius) continue;
+        this.damage(e, this.dmg * 0.35, false);
+      }
+    }
   }
 
   // ───────────────────────── 大招：星陨风暴 ─────────────────────────
@@ -2153,8 +2611,10 @@ export class Game {
     if (this.s.nova <= 0) return;
     this.novaCd -= dt;
     if (this.novaCd > 0) return;
-    this.novaCd = 6;
-    this.shockwave(7 + this.s.nova * 1.6, this.dmg * (1.5 + this.s.nova * 0.5), 20);
+    this.novaCd = this.novaScorch ? 5 : 6;
+    const rad = 7 + this.s.nova * 1.6;
+    this.shockwave(rad, this.dmg * (1.5 + this.s.nova * 0.5), 20);
+    if (this.novaScorch) this.scorch.push({ dir: this.p.dir.clone(), t: 4, rad, tickCd: 0 });
   }
 
   private shockwave(rad: number, dmg: number, knock: number) {
@@ -2189,6 +2649,8 @@ export class Game {
       this.kills++;
       this.addFury(isBoss ? 45 : e.elite ? 12 : e.kind === 'beetle' || e.kind === 'boar' ? 3.2 : 2, dist(e.dir, this.p.dir));
       this.world(e.dir, 1.2, _sp);
+      // 野火主题强度过半后，飞蛾死亡会在原地留一小片灼烧余烬（见 burnZoneStep）
+      if (e.kind === 'moth' && this.theme === 'burn' && this.themeIntensity >= 0.5) this.addBurnZone(e.dir);
       const col = KINDS[e.kind].color;
       // 击杀：彩色碎块四散 + 白色闪光团 + 冲击环，比命中重得多
       this.fx.burst(_sp, col, isBoss ? 90 : e.elite ? 50 : 24, big ? 16 : 12, big ? 0.7 : 0.55, 0.85);
@@ -2548,7 +3010,8 @@ export class Game {
         return;
       }
       const contract = item.mode === 'contract';
-      const pool = (contract ? CONTRACTS : UPGRADES).filter((u) => (this.counts[u.id] ?? 0) < u.max);
+      const pool = (contract ? CONTRACTS : UPGRADES).filter((u) =>
+        (this.counts[u.id] ?? 0) < u.max && (!u.requires || u.requires(this)));
       if (!pool.length) {
         // 该池子满了：契约折算回血，升级直接跳过
         this.queue.shift();
@@ -2612,12 +3075,14 @@ export class Game {
     const c = this.counts[u.id] ?? 0;
     const tag = !real ? '· · ·' : c === 0 ? '新获得' : `Lv ${c} → ${c + 1}`;
     const cost = real && u.cost ? `<strong class="pk-cost">代价：${u.cost}</strong>` : '';
-    // 卡类徽章：让玩家一眼知道这张是「解法 / 取舍 / 成长」
+    // 卡类徽章：让玩家一眼知道这张是「解法 / 取舍 / 成长 / 副武器」
     const kind = !real ? '' : u.tag === 'counter'
       ? `<span class="pk-tag counter">解法 · 克${THEMES[u.counter ?? this.theme].name}</span>`
       : u.tag === 'stat'
         ? '<span class="pk-tag stat">成长</span>'
-        : '<span class="pk-tag decision">取舍</span>';
+        : u.tag === 'weapon'
+          ? `<span class="pk-tag weapon">副武器${u.requires ? '·进化' : ''}</span>`
+          : '<span class="pk-tag decision">取舍</span>';
     // 数值预览：把「变强了多少」写成具体的数，而不是形容词
     const prev = real && u.previews
       ? u.previews(this).map((p) => `<span class="pk-prev">${p}</span>`).join('')

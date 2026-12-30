@@ -58,6 +58,14 @@ const KIND_WEAPON: Partial<Record<Kind, { r?: string; l?: string }>> = {
   boar: { r: daggerBUrl },
 };
 
+/**
+ * Boss 三种形态各自的模型/武器，按 e.form（0/1/2）索引，不新增模型资源：
+ * 形态0·冲锋者 沿用战士+剑盾；形态1·召唤者复用法师造型（法杖本体自带，不再额外挂件）；
+ * 形态2·践踏者复用盗贼+匕首。KIND_MODEL/KIND_WEAPON 里 boss 的那一项作为形态0的取值来源。
+ */
+const BOSS_FORM_MODEL: string[] = [warriorUrl, mageUrl, rogueUrl];
+const BOSS_FORM_WEAPON: (({ r?: string; l?: string }) | undefined)[] = [{ r: swordCUrl, l: shieldCUrl }, undefined, { r: daggerBUrl }];
+
 /** 怪物站立高度基准（比玩家的 3.4 矮一点，和玩家拉开一点体型差） */
 const BASE_HEIGHT = 3.0;
 
@@ -81,6 +89,8 @@ export interface Enemy {
   knock: number;
   phase: number;
   orbCd: number;
+  /** 绕行/摆动方向 ±1：bug 挨打后甩到另一侧，moth 周期性翻转做折线闪避 */
+  side: number;
   elite: boolean;
   squash: number;
   /** 技能计时 / 状态机：0 常态 1 前摇 2 冲锋 */
@@ -102,6 +112,15 @@ export interface Enemy {
   turn: number;
   /** 本帧是否刚挨了一下打（由 game.ts 的 damage() 置位），驱动 Hit_A 一次性动作 */
   hitPulse: boolean;
+  /** Boss 专属形态：0=冲锋者 1=召唤者 2=践踏者，同时驱动模型/武器选择与 ai() 的状态机分支；
+   *  非 boss 恒为 0。终局 Boss 会在残血过半时把它从 2 改写成 0，表现为阶段切换 */
+  form: number;
+  /** Boss 专属第二条冷却：目前只有召唤者（form 1）用，e.cd 管召唤节奏，这个管吐毒节奏 */
+  cd2: number;
+  /** 由召唤者 Boss 召出的杂兵标记，驱动 setGlow 的专属染色，提醒玩家这不是该优先打的目标 */
+  summoned: boolean;
+  /** 终局 Boss 专属：残血过半触发阶段切换后置位，保证狂暴只触发一次 */
+  enraged: boolean;
   /** 骨骼动画：模型异步加载完成前为 null */
   mixer: THREE.AnimationMixer | null;
   actions: Map<string, THREE.AnimationAction>;
@@ -113,10 +132,11 @@ export interface Enemy {
   shadow: THREE.Mesh;
 }
 
-/** 设置全部材质的自发光（受击泛白 / 精英怪金光） */
-export function setGlow(e: Enemy, v: number | 'elite') {
+/** 设置全部材质的自发光（受击泛白 / 精英怪金光 / 召唤物的专属紫光） */
+export function setGlow(e: Enemy, v: number | 'elite' | 'summoned') {
   for (const m of e.mats) {
     if (v === 'elite') m.emissive.setHex(0x331a00);
+    else if (v === 'summoned') m.emissive.setHex(0x3a0a4a);
     else m.emissive.setScalar(v);
   }
 }
@@ -241,9 +261,21 @@ export function animateEnemy(e: Enemy, dt: number) {
   } else if (e.kind === 'boar' && e.state === 2 && changed) {
     // 冲锋起步：用前扑动作演出突进的一瞬，随后淡入奔跑循环
     playEnemyOneShot(e, 'Dodge_Forward', 'Running_A', 1.0);
-  } else if (e.kind === 'boss' && changed && e.prevState === 2 && e.state === 0) {
-    // 冲锋结束 → 放射毒液：用双手重击动作演出这记「收尾一击」
+  } else if (e.kind === 'boss' && e.form === 0 && changed && e.prevState === 2 && e.state === 0) {
+    // 形态0·冲锋者：冲锋结束 → 放射毒液，用双手重击动作演出这记「收尾一击」
     playEnemyOneShot(e, '2H_Melee_Attack_Chop', 'Walking_A', 1.3);
+  } else if (e.kind === 'boss' && e.form === 1 && e.state === 1 && changed) {
+    // 形态1·召唤者：三连吐毒前摇，复用法师施法动作
+    playEnemyOneShot(e, 'Spellcast_Shoot', 'Idle', 1.0);
+  } else if (e.kind === 'boss' && e.form === 2 && e.state === 3 && changed) {
+    // 形态2·践踏者：砸地后的僵直，复用受击动作演出「这一下砸太狠自己也晃了一下」
+    playEnemyOneShot(e, 'Hit_A', 'Idle', 0.8);
+  } else if (e.kind === 'beetle' && e.state === 2 && changed) {
+    // 顶盾蓄力结束 → 冲撞起步：复用前扑动作演出这记直线冲撞的突进瞬间
+    playEnemyOneShot(e, 'Dodge_Forward', 'Running_A', 1.0);
+  } else if (e.kind === 'beetle' && e.state === 3 && changed) {
+    // 撞空僵直：复用受击动作演出「这记冲撞被自己闪了腰」
+    playEnemyOneShot(e, 'Hit_A', 'Idle', 0.8);
   }
 
   if (!e.oneShot) {
@@ -253,13 +285,16 @@ export function animateEnemy(e: Enemy, dt: number) {
         loop = e.state === 1 ? 'Idle' : 'Walking_A';
         break;
       case 'boss':
-        loop = e.state === 2 ? 'Running_A' : e.state === 1 ? 'Idle' : 'Walking_A';
+        if (e.form === 1) loop = e.state === 1 ? 'Idle' : 'Walking_A';
+        else if (e.form === 2) loop = e.state === 1 || e.state === 3 ? 'Idle' : 'Walking_A';
+        else loop = e.state === 2 ? 'Running_A' : e.state === 1 ? 'Idle' : 'Walking_A';
         break;
       case 'boar':
         loop = e.state === 1 || e.state === 3 ? 'Idle' : 'Running_A';
         break;
       case 'beetle':
-        loop = 'Walking_A';
+        // 蓄力/僵直都站桩不前，冲撞瞬间切到奔跑循环，其余时间维持顶盾行走
+        loop = e.state === 2 ? 'Running_A' : e.state === 1 || e.state === 3 ? 'Idle' : 'Walking_A';
         break;
       default:
         loop = 'Running_A';
@@ -289,7 +324,8 @@ export function killEnemyAnim(e: Enemy) {
  * 敌人只显示脚下的影子，和 player.ts 里角色模型的异步加载是同一套取舍。
  */
 export function attachEnemyModel(e: Enemy) {
-  loadTemplate(KIND_MODEL[e.kind])
+  const modelUrl = e.kind === 'boss' ? BOSS_FORM_MODEL[e.form] : KIND_MODEL[e.kind];
+  loadTemplate(modelUrl)
     .then((tpl) => {
       // 模型还没加载完敌人就已经死亡/被移出场景：不用再挂了
       if (e.hp <= 0 || !e.group.parent) return;
@@ -327,7 +363,7 @@ export function attachEnemyModel(e: Enemy) {
       e.mat.color.setHex(e.baseColor);
       e.inner.add(root);
 
-      const weapons = KIND_WEAPON[e.kind];
+      const weapons = e.kind === 'boss' ? BOSS_FORM_WEAPON[e.form] : KIND_WEAPON[e.kind];
       if (weapons) {
         // GLTFLoader 会清洗节点名里的 . : / []（点号是动画轨道路径分隔符），
         // 模型里的 "handslot.r/.l" 加载进来后实际叫 "handslotr/l"，同 player.ts。
@@ -378,8 +414,9 @@ export function buildEnemy(kind: Kind): Pick<Enemy, 'group' | 'inner' | 'mat' | 
   const placeholder = new THREE.MeshStandardMaterial({ color: def.color });
 
   let tele: THREE.Mesh | undefined;
-  if (kind === 'boar') {
-    // 冲锋预警：沿正前方（-z）铺一条红色地面条
+  if (kind === 'boar' || kind === 'boss') {
+    // 冲锋/践踏预警：boar 用正前方的长条，boss 形态2（践踏者）改用原地圆盘（见 updateStompTele），
+    // 形态0/1 的 boss 不会把它设为可见，geometry 在 ai() 真正用到时才按需重建
     tele = new THREE.Mesh(
       new THREE.BufferGeometry(),
       new THREE.MeshBasicMaterial({
