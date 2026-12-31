@@ -193,21 +193,24 @@ interface Upgrade {
  */
 const UPGRADES: Upgrade[] = [
   // ── counter：针对本局主题的解法 ──
+  // 2026-12（文案简化）：desc 只保留「变强了什么」一句话，走 .pk-gain 绿色；代价一律挪进 cost 字段走红色，不再塞进长句
   {
     id: 'k_shell', icon: '碎', name: '碎甲锤', color: '#e8b82c', max: 3, tag: 'counter', counter: 'shell',
-    desc: '对装甲的正面伤害 +90%（打壳子不再吃亏）',
+    desc: '正面伤害 +90%',
     previews: (g) => [`正面 ${mlt(g.frontMul)} → ${mlt(g.frontMul + 0.9)}`],
     apply: (g) => { g.frontMul += 0.9; },
   },
   {
     id: 'k_wet', icon: '水', name: '水囊', color: '#3f9fd8', max: 3, tag: 'counter', counter: 'burn',
-    desc: '命中燃烧敌人即浇灭 0.8 秒；代价：湿身移速 -8%',
+    desc: '浇灭燃烧敌人 +0.8秒',
+    cost: '移速 -8%',
     previews: (g) => [`浇灭 ${(g.wetPower * 0.8).toFixed(1)}s → ${((g.wetPower + 1) * 0.8).toFixed(1)}s`],
     apply: (g) => { g.wetPower += 1; g.s.speed *= 0.92; },
   },
   {
     id: 'k_mask', icon: '罩', name: '解毒面罩', color: '#7ccf5a', max: 3, tag: 'counter', counter: 'rot',
-    desc: '可进入毒池、毒伤减半；代价：拾取范围 -20%',
+    desc: '可进毒池，毒伤减半',
+    cost: '拾取 -20%',
     previews: (g) => [`毒伤 ${Math.round(100 * Math.pow(0.5, g.mask))}% → ${Math.round(50 * Math.pow(0.5, g.mask))}%`],
     apply: (g) => { g.mask += 1; g.s.pick *= 0.8; },
   },
@@ -215,85 +218,95 @@ const UPGRADES: Upgrade[] = [
   {
     id: 'k_shell_evo', icon: '破', name: '破甲', color: '#e8b82c', max: 1, tag: 'counter', counter: 'shell',
     requires: (g) => g.lv('k_shell') >= 3,
-    desc: '碎甲锤进化：正面命中硬壳有 25% 几率打出不打折的真实伤害',
+    desc: '25% 几率正面命中造成真实伤害',
     apply: (g) => { g.shellEvo = true; },
   },
   {
     id: 'k_wet_evo', icon: '域', name: '湿身领域', color: '#3f9fd8', max: 1, tag: 'counter', counter: 'burn',
     requires: (g) => g.lv('k_wet') >= 3,
-    desc: '水囊进化：角色周身 3 米内的飞蛾持续保持「已浇灭」，不用再追着打水弹',
+    desc: '周身 3 米内敌人持续保持浇灭',
     apply: (g) => { g.wetAuraEvo = true; },
   },
   {
     id: 'k_mask_evo', icon: '噬', name: '以毒攻毒', color: '#7ccf5a', max: 1, tag: 'counter', counter: 'rot',
     requires: (g) => g.lv('k_mask') >= 3,
-    desc: '解毒面罩进化：站在毒池里时，反过来对池内敌人造成持续毒伤',
+    desc: '站在毒池里反向对敌人造成毒伤',
     apply: (g) => { g.maskEvo = true; },
   },
   // ── decision：改变一个明确的取舍 ──
   {
     id: 'd_scope', icon: '镜', name: '远望镜', color: '#2f84d8', max: 3, tag: 'decision',
-    desc: '射程 +45%；代价：射程外也看不见背后的敌人',
+    desc: '射程 +45%',
+    cost: '看不见背后敌人',
     previews: (g) => [`射程 ${g.rangeMul.toFixed(2)} → ${(g.rangeMul * 1.45).toFixed(2)}`],
     apply: (g) => { g.s.range *= 1.45; },
   },
   {
     id: 'd_multi', icon: '多', name: '多重射击', color: '#d9558f', max: 3, tag: 'decision',
-    desc: '每次多 1 颗子弹；代价：单发伤害 -12%',
+    desc: '弹数 +1',
+    cost: '伤害 -12%',
     previews: (g) => [`弹数 ${g.s.bullets} → ${g.s.bullets + 1}`, `伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 0.88)}`],
     apply: (g) => { g.s.bullets += 1; g.s.dmg *= 0.88; },
   },
   {
     id: 'd_frenzy', icon: '狂', name: '暴走果核', color: '#e8452c', max: 3, tag: 'decision',
-    desc: '射速 +50%；代价：射程 -18%',
+    desc: '攻速 +50%',
+    cost: '射程 -18%',
     previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval / 1.5).toFixed(2)}s`],
     apply: (g) => { g.s.interval /= 1.5; g.s.range *= 0.82; },
   },
   {
     id: 'd_heavy', icon: '重', name: '重弹', color: '#b0703a', max: 3, tag: 'decision',
-    desc: '单发伤害 +85%；代价：射速 -22%',
+    desc: '伤害 +85%',
+    cost: '攻速 -18%',
     previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.85)}`],
     apply: (g) => { g.s.dmg *= 1.85; g.s.interval *= 1.22; },
   },
   {
     id: 'd_orbit', icon: '环', name: '环绕西瓜', color: '#5fb85a', max: 4, tag: 'decision',
-    desc: '多 1 颗环绕西瓜（近身自动输出）；代价：移速 -6%',
+    desc: '环绕西瓜 +1',
+    cost: '移速 -6%',
     previews: (g) => [`环绕 ${g.s.orbs} → ${g.s.orbs + 1}`, `移速 ${mlt(g.s.speed)} → ${mlt(g.s.speed * 0.94)}`],
     apply: (g) => { g.s.orbs += 1; g.s.speed *= 0.94; },
   },
   {
     id: 'd_hp', icon: '命', name: '壮壮体魄', color: '#e0486a', max: 4, tag: 'decision',
-    desc: '最大生命 +40 并回复 30%；代价：移速 -5%',
+    desc: '生命上限 +40（回复30%）',
+    cost: '移速 -5%',
     previews: (g) => [`生命 ${Math.round(g.s.maxHp)} → ${Math.round(g.s.maxHp + 40)}`],
     apply: (g) => { g.s.maxHp += 40; g.hp = Math.min(g.s.maxHp, g.hp + g.s.maxHp * 0.3); g.s.speed *= 0.95; },
   },
   {
     id: 'd_vamp', icon: '吸', name: '嗜血果实', color: '#c0306a', max: 3, tag: 'decision',
-    desc: '击杀 15% 几率回 6 点生命；代价：最大生命 -8%',
+    desc: '击杀 12% 几率回血',
+    cost: '生命上限 -8%',
+    previews: (g) => [`回血量 ${4 * g.s.vamp} → ${4 * (g.s.vamp + 1)}`],
     apply: (g) => { g.s.vamp += 1; g.s.maxHp *= 0.92; g.hp = Math.min(g.hp, g.s.maxHp); },
   },
   {
     id: 'd_pierce', icon: '穿', name: '穿透果核', color: '#8a5fc9', max: 3, tag: 'decision',
-    desc: '子弹多穿透 1 个敌人；代价：飞行距离 -15%',
+    desc: '穿透 +1',
+    cost: '射程 -15%',
     apply: (g) => { g.s.pierce += 1; g.s.range *= 0.85; },
   },
-  // ── stat：填补池子与新手期，占比控制在 40% 以下 ──
+  // ── stat：填补池子与新手期，占比控制在 40% 以下
+  // 2026-12：纯数值成长卡最容易打成「看不懂也没感觉」，幅度统一上调，升级节奏变慢后每次更要「感觉明显变强」──
   {
     id: 's_dmg', icon: '伤', name: '爆汁强化', color: '#e8452c', max: 6, tag: 'stat',
-    desc: '子弹伤害 +32%',
-    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.32)}`],
-    apply: (g) => { g.s.dmg *= 1.32; },
+    desc: '伤害 +45%',
+    previews: (g) => [`伤害 ${Math.round(g.dmg)} → ${Math.round(g.s.dmg * 1.45)}`],
+    apply: (g) => { g.s.dmg *= 1.45; },
   },
   {
     id: 's_rate', icon: '速', name: '疾风连射', color: '#f0a43a', max: 5, tag: 'stat',
-    desc: '射击间隔 -20%',
-    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval * 0.8).toFixed(2)}s`],
-    apply: (g) => { g.s.interval *= 0.8; },
+    desc: '攻速 +28%',
+    previews: (g) => [`间隔 ${g.s.interval.toFixed(2)}s → ${(g.s.interval * 0.78).toFixed(2)}s`],
+    apply: (g) => { g.s.interval *= 0.78; },
   },
   {
     id: 's_regen', icon: '愈', name: '光合作用', color: '#7ccf5a', max: 4, tag: 'stat',
-    desc: '每秒回复 0.8 点生命',
-    apply: (g) => { g.s.regen += 0.8; },
+    desc: '每秒回血 +1.1',
+    apply: (g) => { g.s.regen += 1.1; },
   },
   {
     id: 's_nova', icon: '震', name: '大地震击', color: '#b0703a', max: 3, tag: 'stat',
@@ -302,34 +315,34 @@ const UPGRADES: Upgrade[] = [
   },
   {
     id: 's_splash', icon: '溅', name: '溅射果汁', color: '#ff7a59', max: 3, tag: 'stat',
-    desc: '命中时爆开，波及周围敌人',
+    desc: '命中时溅射伤害周围敌人',
     apply: (g) => { g.s.splash += 1; },
   },
   // ── weapon：独立成长的副武器。前三件复用已有机制练满后触发质变进化，
   // 「追踪种子」则是把此前完全没有卡能点出来的 s.homing 字段变成一件真正能拿到的副武器 ──
   {
     id: 'w_seed', icon: '种', name: '追踪种子', color: '#4fc3b4', max: 3, tag: 'weapon',
-    desc: '周期性发射 1 颗自动追踪的种子弹；所有子弹同时获得追踪能力',
+    desc: '子弹获得追踪能力',
     previews: (g) => [`追踪强度 ${g.s.homing} → ${g.s.homing + 1}`],
     apply: (g) => { g.s.homing += 1; },
   },
   {
     id: 'w_orbit_evo', icon: '黑', name: '黑洞西瓜', color: '#2a7a4a', max: 1, tag: 'weapon',
     requires: (g) => g.lv('d_orbit') >= 4,
-    desc: '环绕西瓜进化：命中附带吸附力拉近敌人，伤害倍率 1.2x → 1.6x',
+    desc: '环绕西瓜吸附敌人，伤害 1.2x → 1.6x',
     cost: '移速再 -10%',
     apply: (g) => { g.orbBlackhole = true; g.s.speed *= 0.9; },
   },
   {
     id: 'w_nova_evo', icon: '焦', name: '焦土震击', color: '#8a4a1a', max: 1, tag: 'weapon',
     requires: (g) => g.lv('s_nova') >= 3,
-    desc: '大地震击进化：冲击波过后留下 4 秒灼烧地面持续伤害，冷却 6s → 5s',
+    desc: '冲击波附带4秒灼烧地面，冷却 6s → 5s',
     apply: (g) => { g.novaScorch = true; },
   },
   {
     id: 'w_splash_evo', icon: '投', name: '追加投弹', color: '#c0562a', max: 1, tag: 'weapon',
     requires: (g) => g.lv('s_splash') >= 3,
-    desc: '溅射果汁进化：每 3.5 秒自动抛出 1 颗独立果实，不依赖主武器命中',
+    desc: '每 3.5 秒自动追加投掷 1 颗果实',
     apply: (g) => { g.splashLob = true; },
   },
 ];
@@ -341,12 +354,12 @@ const UPGRADES: Upgrade[] = [
 const CONTRACTS: Upgrade[] = [
   {
     id: 'c_pact', icon: '契', name: '血之契约', color: '#c0304a', max: 3, tag: 'decision',
-    desc: '伤害 +45%', cost: '最大生命 -22%',
+    desc: '伤害 +45%', cost: '生命上限 -22%',
     apply: (g) => { g.s.dmg *= 1.45; g.s.maxHp *= 0.78; g.hp = Math.min(g.hp, g.s.maxHp); },
   },
   {
     id: 'c_glass', icon: '璃', name: '琉璃芯', color: '#4a7be0', max: 3, tag: 'decision',
-    desc: '射速 +30%', cost: '受到伤害 +12%（累积）',
+    desc: '攻速 +43%', cost: '受伤 +12%（叠加）',
     apply: (g) => { g.s.interval *= 0.7; g.takenMul *= 1.12; },
   },
   {
@@ -356,17 +369,17 @@ const CONTRACTS: Upgrade[] = [
   },
   {
     id: 'c_glutton', icon: '贪', name: '贪食之胃', color: '#7ccf5a', max: 3, tag: 'decision',
-    desc: '拾取范围 +80%，经验 +15%', cost: '最大生命 -15%',
+    desc: '拾取 +80%，经验 +15%', cost: '生命上限 -15%',
     apply: (g) => { g.s.pick *= 1.8; g.xpMul *= 1.15; g.s.maxHp *= 0.85; g.hp = Math.min(g.hp, g.s.maxHp); },
   },
   {
     id: 'c_berzerk', icon: '狂', name: '狂战之心', color: '#e8452c', max: 3, tag: 'decision',
-    desc: '伤害 +35%，暴击 +10%', cost: '每 5 秒流失 2 点生命',
+    desc: '伤害 +35%，暴击 +10%', cost: '持续流血：每5秒 -2血',
     apply: (g) => { g.s.dmg *= 1.35; g.s.crit += 0.1; g.bleed += 1; },
   },
   {
     id: 'c_lonely', icon: '孤', name: '孤岛誓约', color: '#8a5fc9', max: 2, tag: 'decision',
-    desc: '射程 +35%', cost: '拾取范围 -40%',
+    desc: '射程 +35%', cost: '拾取 -40%',
     apply: (g) => { g.s.range *= 1.35; g.s.pick *= 0.6; },
   },
   // ── 传说契约：只在传说宝箱里出现，数值比普通契约更夸张，但仍是「真代价换真收益」──
@@ -377,7 +390,7 @@ const CONTRACTS: Upgrade[] = [
   },
   {
     id: 'c_eternal', icon: '焰', name: '永焰之心', color: '#ffd54a', max: 2, tag: 'decision', legendary: true,
-    desc: '射速 +55%，拾取范围 +50%', cost: '最大生命 -10%',
+    desc: '攻速 +55%，拾取 +50%', cost: '生命上限 -10%',
     apply: (g) => { g.s.interval *= 0.645; g.s.pick *= 1.5; g.s.maxHp *= 0.9; g.hp = Math.min(g.hp, g.s.maxHp); },
   },
 ];
@@ -1191,13 +1204,15 @@ export class Game {
   } | null = null;
 
   private get need(): number {
-    // 曲线：4 / 10 / 24 / 55 …（每级 ×2.2 + 1，再整体 ×1.3 放慢），到 6 级之后改为平缓线性，
+    // 曲线：4 / 10 / 24 / 55 …（每级 ×2.2 + 1，再整体放慢），到 6 级之后改为平缓线性，
     // 免得后期一级要几百点经验、选卡彻底断流；前期升得快，中期开始有取舍。
-    // 2026-12：实测原曲线升级节奏偏快（L1→L7 约 140s），整体 ×1.3 拉慢，同时留住早期先快后缓的形状。
+    // 2026-12：实测原曲线升级节奏偏快（L1→L7 约 140s），整体 ×1.3 拉慢。
+    // 2026-12（二次调整）：卡片增益数值改大后，再整体 ×1.3（即累计 ×1.69），L1→L7 拉到约 180s，
+    // 让每次升级选择更稀有、更有「等了好久终于变强一次」的分量。
     let n = 3;
     for (let i = 1; i < this.level && i < 7; i++) n = n * 2.2 + 1;
     if (this.level > 7) n += (this.level - 7) * 9;
-    return Math.round(n * 1.3);
+    return Math.round(n * 1.69);
   }
 
   update(dt: number) {
@@ -3739,7 +3754,7 @@ export class Game {
     const prev = real && u.previews
       ? u.previews(this).map((p) => `<span class="pk-prev">${p}</span>`).join('')
       : '';
-    return `<i style="background:${u.color}">${u.icon}</i>${kind}<b>${u.name}</b><small>${real ? u.desc : '　'}</small>${prev}${cost}<em>${tag}</em>`;
+    return `<i style="background:${u.color}">${u.icon}</i>${kind}<b>${u.name}</b><small class="pk-gain">${real ? u.desc : '　'}</small>${prev}${cost}<em>${tag}</em>`;
   }
 
   /** 三张卡先快速翻动（像老虎机滚动），再依次定格成真正的三个选项 */
