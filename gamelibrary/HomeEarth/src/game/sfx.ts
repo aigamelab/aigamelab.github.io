@@ -64,9 +64,17 @@ export const sfx = {
     tone(crit ? f * 1.6 : f, 0.09, crit ? 'triangle' : 'sine', crit ? 0.22 : 0.15, 0.6);
     noise(0.05, 0.12, 1500);
   },
-  kill(combo: number) {
-    tone(180 + Math.min(combo, 20) * 8, 0.16, 'sawtooth', 0.12, 0.35);
-    noise(0.12, 0.16, 500);
+  /** 击杀确认音：参考 FPS 游戏的「击杀确认」设计——低频冲击给重量，
+   *  延迟一拍的上扬高音「叮」给结束感，二者音色分离，不是命中音的简单重复。
+   *  combo 越高叮音越亮；精英/Boss 额外叠一层八度泛音和碎裂噪声，分量感拉满。 */
+  kill(combo: number, big = false, boss = false) {
+    const n = Math.min(combo, 20);
+    tone(boss ? 68 : big ? 82 : 96, boss ? 0.5 : big ? 0.3 : 0.12, 'sine', boss ? 0.55 : big ? 0.42 : 0.28, 0.5);
+    const ping = 980 + n * 24;
+    tone(ping, 0.11, 'sine', boss ? 0.32 : big ? 0.27 : 0.2, 1.35, 0.016);
+    if (big || boss) tone(ping * 1.5, 0.16, 'triangle', boss ? 0.24 : 0.17, 1.2, 0.045);
+    noise(boss ? 0.24 : big ? 0.16 : 0.08, boss ? 0.3 : big ? 0.22 : 0.15, 2200);
+    if (boss) noise(0.45, 0.22, 140);
   },
   gem(combo: number) {
     tone(780 + (combo % 8) * 70, 0.08, 'sine', 0.09);

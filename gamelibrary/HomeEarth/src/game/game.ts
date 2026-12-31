@@ -1245,10 +1245,14 @@ export class Game {
     const dir = new THREE.Vector3();
     const tan = new THREE.Vector3();
     let ok = false;
+    // 2026-12：普通 13~23 → 20~34，传说 38~62——拉开跑过去的距离，
+    // 让箭头「越近越急」的心跳动画和边缘光晕真的有一段「靠近」的过程可演，
+    // 而不是一出生就已经近在咫尺，走两步就能白捡
+    const reach = force === 'zone' ? 10 + Math.random() * 6 : rare ? 38 + Math.random() * 24 : 20 + Math.random() * 14;
     for (let i = 0; i < 10 && !ok; i++) {
       randomTangent(p.dir, tan);
       dir.copy(p.dir);
-      rotateAlong(dir, tan, (force === 'zone' ? 10 + Math.random() * 6 : 13 + Math.random() * 10) / R);
+      rotateAlong(dir, tan, reach / R);
       ok = this.planet.heightAt(dir) > 0.3;
     }
     if (!ok) return;
@@ -2813,7 +2817,7 @@ export class Game {
       this.shake = Math.max(this.shake, isBoss ? 1.2 : e.elite ? 0.9 : 0.24);
       this.hitStop = Math.max(this.hitStop, isBoss ? 0.34 : e.elite ? 0.17 : 0.055);
       this.kick = Math.max(this.kick, isBoss ? 2 : e.elite ? 1.4 : 0.7);
-      sfx.kill(this.combo);
+      sfx.kill(this.combo, big, isBoss);
       this.streak++;
       this.streakT = 1.15;
       const n = isBoss ? 12 : e.elite ? 5 : 1;
@@ -2968,10 +2972,12 @@ export class Game {
       if (!ok) dir.copy(at);
       ok = true;
     } else {
+      // 同上：普通 17~27 → 24~38，传说 42~64，逼玩家真的跑一段路才能摸到宝箱
+      const reach = rare ? 42 + Math.random() * 22 : 24 + Math.random() * 14;
       for (let i = 0; i < 12 && !ok; i++) {
         randomTangent(this.p.dir, tan);
         dir.copy(this.p.dir);
-        rotateAlong(dir, tan, (17 + Math.random() * 10) / R);
+        rotateAlong(dir, tan, reach / R);
         ok = this.planet.heightAt(dir) > 0.3;
       }
     }
