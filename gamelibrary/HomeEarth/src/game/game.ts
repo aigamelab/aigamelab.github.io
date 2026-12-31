@@ -626,6 +626,10 @@ export class Game {
   /** 地形词条播报延迟到天敌 toast 之后，避免两条提示同屏抢位置 */
   private entryTold = false;
   private entryToastCd = 1.4;
+  /** P3 跨回合悬念：上一局死亡结算存下来的「差一点」钩子文案，新的一局开局几秒后弹出来再勾一次 */
+  private suspenseHook: string | null = null;
+  private suspenseTold = false;
+  private suspenseCd = 4.5;
   /** k_shell：对装甲正面的伤害倍率（1 = 原样，0.6 的减伤照吃） */
   frontMul = 1;
   /** k_wet：每层浇灭 0.8 秒 */
@@ -834,6 +838,12 @@ export class Game {
     if (sessionStorage.getItem('homeEarthAuto')) {
       sessionStorage.removeItem('homeEarthAuto');
       this.state = 'play';
+      // P3 跨回合悬念：上一局结算时存的「差一点」钩子，带进这一局开场用
+      const suspenseRaw = sessionStorage.getItem('homeEarthSuspense');
+      if (suspenseRaw) {
+        sessionStorage.removeItem('homeEarthSuspense');
+        try { this.suspenseHook = (JSON.parse(suspenseRaw) as { text: string }).text; } catch { this.suspenseHook = null; }
+      }
     } else {
       this.renderMenu();
     }
@@ -1047,6 +1057,17 @@ export class Game {
     if (cmp.isBestHit) broken.push('最大一击');
     if (cmp.isBestStreak) broken.push('最长连杀');
 
+    const gaps = this.nearMissGaps(cmp);
+    let html = '';
+    if (broken.length) html += `<div class="hook record">✦ 刷新纪录：${broken.join(' / ')}！</div>`;
+    if (gaps.length) html += `<div class="hook">${gaps[0].label}，再来一局说不定就追上了</div>`;
+    else if (!broken.length) html += `<div class="hook">✦ 这是你的第一份战绩，再来一局，立下属于你的第一个纪录！</div>`;
+    return html;
+  }
+
+  /** 把本局数据和历史最佳按「差多少」排序，最小差距排最前——结算页「差一点」钩子
+   *  和 P3 跨回合悬念 toast 共用同一份计算，别让两处的措辞各算各的对不上。 */
+  private nearMissGaps(cmp: NonNullable<typeof this.runCompare>): { label: string; rel: number }[] {
     const gaps: { label: string; rel: number }[] = [];
     if (!cmp.isBestTime && cmp.bestTime > 0) {
       const g = cmp.bestTime - cmp.time;
@@ -1065,12 +1086,7 @@ export class Game {
       if (g > 0) gaps.push({ label: `只差 ${g} 连杀就追平纪录`, rel: g / cmp.bestStreak });
     }
     gaps.sort((a, b) => a.rel - b.rel);
-
-    let html = '';
-    if (broken.length) html += `<div class="hook record">✦ 刷新纪录：${broken.join(' / ')}！</div>`;
-    if (gaps.length) html += `<div class="hook">${gaps[0].label}，再来一局说不定就追上了</div>`;
-    else if (!broken.length) html += `<div class="hook">✦ 这是你的第一份战绩，再来一局，立下属于你的第一个纪录！</div>`;
-    return html;
+    return gaps;
   }
 
   private buyMeta(id: string) {
@@ -1135,6 +1151,11 @@ export class Game {
       // 地形词条播报错开天敌 toast 一段时间，避免同屏抢占同一个提示条
       this.entryToastCd -= dt;
       if (this.entryToastCd <= 0) this.announceTerrainEntry();
+    }
+    // P3 跨回合悬念：单独计时，错开开局天敌/地形词条 toast 之后再弹，别抢同一条提示位
+    if (this.state === 'play' && this.suspenseHook && !this.suspenseTold) {
+      this.suspenseCd -= dt;
+      if (this.suspenseCd <= 0) this.announceSuspense();
     }
     if (this.state === 'play') {
       // 顿帧：命中/击杀瞬间把时间压到极慢，打击感的核心
@@ -1485,6 +1506,13 @@ export class Game {
     this.entryTold = true;
     if (!this.terrainEntry) return;
     this.toast(TERRAIN_ENTRIES[this.terrainEntry].told, TERRAIN_ENTRIES[this.terrainEntry].css);
+  }
+
+  /** P3 跨回合悬念：开局几秒后把上一局「差一点」的钩子重新摆出来，把结算页的惋惜感接力到这一局 */
+  private announceSuspense() {
+    this.suspenseTold = true;
+    if (!this.suspenseHook) return;
+    this.toast(`⏳ 上局${this.suspenseHook}——这局，冲过去！`, '#ffd54a');
   }
 
   /**
@@ -3837,11 +3865,18 @@ export class Game {
       maxHit: this.maxHit, bestHit: rec.maxHit, isBestHit,
       maxStreak: this.maxStreak, bestStreak: rec.maxStreak, isBestStreak,
     };
+    // 破纪录专属音效：和 win/die 音叠在一起响，给结算瞬间加一层「这把真破了」的分量
+    if (isBestTime || isBestKills || isBestHit || isBestStreak) sfx.record();
     save('homeEarthRecords', JSON.stringify({
       kills: Math.max(rec.kills, this.kills),
       maxHit: Math.max(rec.maxHit, this.maxHit),
       maxStreak: Math.max(rec.maxStreak, this.maxStreak),
     }));
+    // P3 跨回合悬念：把本局离纪录最近的那个差距存起来，留给下一局开场的 toast 用，
+    // 「再来一局」/「下一星球」都会触发页面 reload，这份 session 数据正好接得上
+    const nextGaps = this.nearMissGaps(this.runCompare);
+    if (nextGaps.length) sessionStorage.setItem('homeEarthSuspense', JSON.stringify({ text: nextGaps[0].label }));
+    else sessionStorage.removeItem('homeEarthSuspense');
     // 星尘结算：存活越久、击杀越多、击败 Boss 越多，获得越多；守夜成功额外 +60%
     let dust = Math.floor(this.kills / 4 + this.time / 12 + this.bossKills * 25);
     if (won) dust = Math.floor(dust * 1.6) + 40;
