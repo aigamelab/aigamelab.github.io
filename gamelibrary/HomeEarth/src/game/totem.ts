@@ -37,6 +37,8 @@ export interface Totem {
   sparkT: number;
   /** 是否已被玩家立誓占领（全场只能有一个） */
   claimed: boolean;
+  /** 传说级：场均稀有刷新，体型更大、效果更猛、存留更短，逼你立刻决策 */
+  rare?: boolean;
 }
 
 /** 誓约生效半径（世界距离）：走出这个距离誓约自动解除，图腾消失

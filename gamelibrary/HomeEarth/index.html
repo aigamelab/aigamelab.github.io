@@ -27,6 +27,7 @@
   #nextTag b{color:#ffd54a}
   #nextTag i{font-style:normal;color:#7fe6ff}
   #nextTag u{text-decoration:none;color:#ff8ab4}
+  #nextTag em{font-style:normal;color:#ffb300}
   #themeTag{position:absolute;left:18px;top:42px;font-size:11px;font-weight:800;border-radius:9px;padding:2px 8px;color:#fff;display:none;text-shadow:none;box-shadow:0 2px 8px rgba(0,0,0,.35)}
   #entryTag{position:absolute;left:18px;top:66px;font-size:11px;font-weight:800;border-radius:9px;padding:2px 8px;color:#fff;display:none;text-shadow:none;box-shadow:0 2px 8px rgba(0,0,0,.35)}
   #hpBar{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);width:min(320px,60vw);height:20px;border-radius:12px;
@@ -43,6 +44,10 @@
   #hurt{position:fixed;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 120px 30px rgba(255,40,60,.7)}
   #hurt.on{animation:hurt .45s ease-out}
   @keyframes hurt{from{opacity:1}to{opacity:0}}
+  /* 传说目标在场时的屏幕边缘金色光晕：离目标越近越浓烈，营造「宝藏就在附近」的氛围 */
+  #legendGlow{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:2;
+    box-shadow:inset 0 0 160px 50px rgba(255,179,0,.6);transition:opacity .35s;animation:legendPulse 1.4s ease-in-out infinite}
+  @keyframes legendPulse{50%{box-shadow:inset 0 0 210px 75px rgba(255,205,60,.78)}}
   #radar{position:fixed;right:12px;top:122px;width:118px;height:118px;border-radius:50%;pointer-events:none;z-index:2;
     background:rgba(10,16,40,.55);border:2px solid rgba(255,255,255,.4);box-shadow:0 2px 10px rgba(0,0,0,.4)}
   #radarLegend{position:fixed;right:12px;top:243px;width:118px;text-align:center;font-size:10px;opacity:.7;pointer-events:none;text-shadow:0 1px 2px #000}
@@ -85,9 +90,12 @@
     22%{transform:translate(-50%,0) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-14px)}}
   .tarrow{position:absolute;transform:translate(-50%,-50%);display:none;flex-direction:column;align-items:center;gap:1px;
     padding:7px 13px;border-radius:18px;font-size:13px;font-weight:800;border:3px solid #fff;box-shadow:0 3px 14px rgba(0,0,0,.55),0 0 18px rgba(255,255,255,.35);animation:pulse .8s ease-in-out infinite}
-  .tarrow i{font-style:normal;font-size:24px;font-weight:900;line-height:1}
+  .tarrow i{font-style:normal;font-size:24px;font-weight:900;line-height:1;transition:font-size .15s}
   .tarrow b{font-weight:700;opacity:.9}
   @keyframes pulse{50%{transform:translate(-50%,-50%) scale(1.12)}}
+  /* 传说级目标：描边更粗更亮，跳得更快更夸张，老远就知道「这个不一样」 */
+  .tarrow.rare{border-color:#fff3c4;box-shadow:0 3px 14px rgba(0,0,0,.55),0 0 26px rgba(255,179,0,.85);animation:pulseRare .55s ease-in-out infinite}
+  @keyframes pulseRare{50%{transform:translate(-50%,-50%) scale(1.22)}}
   #floats{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:3}
   .dmg{position:absolute;transform:translate(-50%,-50%);font-weight:800;font-size:19px;color:#fff;
     text-shadow:0 0 3px #000,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000;animation:dmgUp .65s ease-out forwards}
@@ -166,11 +174,16 @@
   .pk-tag.decision{color:#2f4a86;background:#dbe6ff}
   .pk-tag.stat{color:#5b607d;background:#e7eaf4}
   .pk-tag.weapon{color:#fff;background:#2a7a4a}
+  .pk-tag.legendary{color:#2b2f4a;background:linear-gradient(90deg,#ffd54a,#ff9d1a)}
   .pk-prev{width:100%;font-size:10.5px;color:#1f5f8a;background:#e6f3fc;border-radius:7px;padding:2px 5px;line-height:1.3;font-weight:700}
   .pk-now{font-size:10px;color:#8a5fc9;font-weight:800}
   .pk.lock.counter{border:2px solid #e8455f;box-shadow:0 0 0 3px rgba(232,69,95,.35),0 8px 22px rgba(0,0,0,.4)}
   .pk.pact{border:2px solid #ffd54a;background:linear-gradient(#fffdf3,#fff3d4)}
   .pk.pact.lock{box-shadow:0 0 0 3px #ffd54a,0 0 26px rgba(255,213,74,.55),0 8px 22px rgba(0,0,0,.4)}
+  /* 传说契约：比普通契约更抢眼的流动金边，一眼认出「这张不一样」 */
+  .pk.legend{border:2px solid #ff9d1a;background:linear-gradient(#fffaf0,#ffe9bf)}
+  .pk.legend.lock{box-shadow:0 0 0 3px #ff9d1a,0 0 34px rgba(255,157,26,.75),0 8px 22px rgba(0,0,0,.4);animation:lockPop .32s cubic-bezier(.2,1.6,.4,1),legendGlow 1.1s ease-in-out .32s infinite}
+  @keyframes legendGlow{50%{box-shadow:0 0 0 3px #ffd54a,0 0 46px rgba(255,213,74,.9),0 8px 22px rgba(0,0,0,.4)}}
   /* 四季徽章：复用升级卡外观，换色 + 不可点、定时自动飞走 */
   .pk.badge{cursor:default;border:2px solid var(--bc,#ffd54a);background:linear-gradient(#fff,#f3f5fb)}
   .pk.badge.lock{box-shadow:0 0 0 3px var(--bc,#ffd54a),0 8px 22px rgba(0,0,0,.4)}
@@ -217,6 +230,16 @@
   .card.meta.poor{opacity:.6}
   .card.meta.maxed{opacity:.5;cursor:default}
   .card.meta.maxed:hover{transform:none}
+  /* 传说图鉴：局外常驻展示，收录过的传说契约金光，还没见过的显示问号，拉动「集齐」欲望 */
+  .card.legend-dex{width:150px;padding:12px 8px 10px;gap:4px;cursor:default}
+  .card.legend-dex:hover{transform:none}
+  .card.legend-dex b{font-size:14px}
+  .card.legend-dex span{font-size:11.5px;min-height:30px}
+  .card.legend-dex em{background:#8a5fc9}
+  .card.legend-dex.got{box-shadow:0 0 0 2px #ffb300,0 8px 24px rgba(255,179,0,.4)}
+  .card.legend-dex.got em{background:#ffb300;color:#2b2f4a}
+  .card.legend-dex.locked{opacity:.65}
+  .card.legend-dex.locked i{filter:grayscale(1)}
   .dust{display:inline-block;margin:2px 0 10px;padding:4px 16px;border-radius:16px;background:rgba(255,255,255,.18);font-weight:800;color:#ffe08a}
   .dustGain{color:#ffe08a;font-size:18px}
   #panel .again{margin-top:18px}
@@ -244,6 +267,7 @@
 <body>
 <canvas id="game"></canvas>
 <div id="hurt"></div>
+<div id="legendGlow"></div>
 <div id="floats"></div>
 <div id="buffs"></div>
 <canvas id="radar" width="236" height="236"></canvas>

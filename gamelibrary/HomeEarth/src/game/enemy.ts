@@ -311,7 +311,9 @@ export function animateEnemy(e: Enemy, dt: number) {
     // 这正是 player.ts 的 syncLoopTimeScale 在敌人这边一直缺失的同款问题。
     if ((loop === 'Walking_A' || loop === 'Running_A') && e.speed > 0) {
       const action = e.actions.get(e.currentLoop);
-      if (action) action.setEffectiveTimeScale(THREE.MathUtils.clamp(e.moveSpd / e.speed, 0.5, 2.2));
+      // 下限同 player.ts 的 syncLoopTimeScale：减速/涉水/受击硬直叠加后比值经常
+      // 落到 0.5 以下，顶住下限会让脚步明显比实际位移快，看起来在滑步
+      if (action) action.setEffectiveTimeScale(THREE.MathUtils.clamp(e.moveSpd / e.speed, 0.15, 2.2));
     }
   }
   e.prevState = e.state;

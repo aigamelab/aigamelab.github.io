@@ -427,7 +427,12 @@ export class Player {
   private syncLoopTimeScale(refSpeed: number) {
     const action = this.actions.get(this.currentLoop);
     if (!action || refSpeed <= 0) return;
-    const scale = THREE.MathUtils.clamp(this.speed / refSpeed, 0.5, 2.2);
+    // 下限原先是 0.5：虚拟摇杆没推到底（mag<1）、贴墙滑动按偏转角打折（最低到
+    // cos(90°)=0）、涉水/减速地形叠加升级面板时，真实比值经常会落到 0.5 以下——
+    // 一旦被下限顶住，脚步会比实际位移明显更快，这正是「移动变慢了但还在滑步」
+    // 的根源。下调到 0.15，只在速度已经逼近 Idle 切换阈值（0.2）时才会贴地板，
+    // 那个区间肉眼基本看不出来，但覆盖了绝大多数会被用户感知到的减速场景。
+    const scale = THREE.MathUtils.clamp(this.speed / refSpeed, 0.15, 2.2);
     action.setEffectiveTimeScale(scale);
   }
 

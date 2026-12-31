@@ -178,6 +178,8 @@ interface Upgrade {
   previews?: (g: Game) => string[];
   /** 副武器「进化」卡的前置条件：满足才会进入候选池，不满足则完全不出现 */
   requires?: (g: Game) => boolean;
+  /** 传说契约：只会出现在传说宝箱里，且必定是三选一里的一张，数值比普通契约更夸张 */
+  legendary?: boolean;
 }
 
 /**
@@ -363,6 +365,17 @@ const CONTRACTS: Upgrade[] = [
     desc: '射程 +35%', cost: '拾取范围 -40%',
     apply: (g) => { g.s.range *= 1.35; g.s.pick *= 0.6; },
   },
+  // ── 传说契约：只在传说宝箱里出现，数值比普通契约更夸张，但仍是「真代价换真收益」──
+  {
+    id: 'c_star', icon: '辉', name: '星辉核心', color: '#ff7a3c', max: 2, tag: 'decision', legendary: true,
+    desc: '伤害 +70%，暴击 +12%', cost: '移速 -10%',
+    apply: (g) => { g.s.dmg *= 1.7; g.s.crit += 0.12; g.s.speed *= 0.9; },
+  },
+  {
+    id: 'c_eternal', icon: '焰', name: '永焰之心', color: '#ffd54a', max: 2, tag: 'decision', legendary: true,
+    desc: '射速 +55%，拾取范围 +50%', cost: '最大生命 -10%',
+    apply: (g) => { g.s.interval *= 0.645; g.s.pick *= 1.5; g.s.maxHp *= 0.9; g.hp = Math.min(g.hp, g.s.maxHp); },
+  },
 ];
 
 interface Spit {
@@ -383,6 +396,8 @@ interface Chest {
   arrow: HTMLElement;
   badge: THREE.Sprite;
   sparkT: number;
+  /** 传说级宝箱：体型更大、保底一张传说契约 */
+  rare?: boolean;
 }
 
 /** 焦土震击（副武器进化）留下的灼烧圈 */
@@ -430,14 +445,16 @@ const metaCost = (m: MetaDef, lv: number) => Math.round(m.base * (1 + lv * 0.7))
 interface MetaSave {
   dust: number;
   lv: Record<string, number>;
+  /** 传说图鉴：跨局记录每种传说契约被选中过几次，驱动"集齐"收集欲 */
+  legends?: Record<string, number>;
 }
 
 function loadMeta(): MetaSave {
   try {
     const s = JSON.parse(load('homeEarthMeta') ?? '');
-    if (s && typeof s.dust === 'number' && s.lv) return s;
+    if (s && typeof s.dust === 'number' && s.lv) return { legends: {}, ...s };
   } catch { /* 无存档 */ }
-  return { dust: 0, lv: {} };
+  return { dust: 0, lv: {}, legends: {} };
 }
 
 type State = 'menu' | 'play' | 'dead' | 'won';
@@ -448,6 +465,8 @@ interface PickItem {
   mode: 'level' | 'contract' | 'badge';
   /** mode === 'badge' 时，对应的季节下标 */
   season?: number;
+  /** mode === 'contract' 且来自传说宝箱时：三选一里保底出现一张传说契约 */
+  rareChest?: boolean;
 }
 
 const $ = (id: string) => document.getElementById(id)!;
@@ -493,6 +512,12 @@ export class Game {
   /** 当前已立誓的图腾（全场只有一个） */
   private sworn: Totem | null = null;
   private totemCd = 12;
+  /** 传说级图腾/宝箱的保底节奏：倒计时归零且场上没有传说目标时，必出一个，逼出「现在必须冲」的渴望感 */
+  private legendaryCd = 50;
+  /** 倒计时进入最后 10 秒内是否已经提前预告过「传说即将降临」，避免每帧重复 toast */
+  private legendWarned = false;
+  /** 当前立誓的是否为传说图腾：开着时各项增益效果大幅加强 */
+  private legendaryActive = false;
   private thunderCd = 0;
   private auraT = 0;
   private lastBuffHtml = '';
@@ -518,7 +543,8 @@ export class Game {
   get dmg(): number {
     // 连击越高伤害越高：每 5 连击 +4%，最多 +40%（2026-12：原 3%/30% 太肉，手感不够）
     const cb = 1 + Math.min(0.4, Math.floor(this.combo / 5) * 0.04);
-    return this.s.dmg * (this.buffs.power > 0 ? 1.5 : 1) * cb * BADGE_DMG_MUL(this.badgeCount);
+    const powerMul = this.buffs.power > 0 ? (this.legendaryActive ? 2.3 : 1.5) : 1;
+    return this.s.dmg * powerMul * cb * BADGE_DMG_MUL(this.badgeCount);
   }
 
   /** 已点亮的四季徽章数 0..4：加成统一由它推导，避免各处重复 filter */
@@ -536,11 +562,13 @@ export class Game {
   /** 带图腾加成的射程倍率（基础自动瞄准射程 24） */
   get rangeMul(): number {
     const highMul = this.terrainEntry === 'highland' ? 1.45 : 1.25;
-    return this.s.range * (this.buffs.range > 0 ? 1.5 : 1) * (this.high ? highMul : 1);
+    const rangeBuff = this.buffs.range > 0 ? (this.legendaryActive ? 2.2 : 1.5) : 1;
+    return this.s.range * rangeBuff * (this.high ? highMul : 1);
   }
 
   private slowOf(e: Enemy): number {
-    return this.buffs.frost > 0 && dist(e.dir, this.p.dir) < 18 ? 0.4 : 1;
+    if (this.buffs.frost > 0 && dist(e.dir, this.p.dir) < 18) return this.legendaryActive ? 0.18 : 0.4;
+    return 1;
   }
 
   private enemies: Enemy[] = [];
@@ -687,6 +715,7 @@ export class Game {
   private elPicker = $('picker');
   private elPanel = $('panel');
   private elHurt = $('hurt');
+  private elLegendGlow = $('legendGlow');
   private elCombo = $('combo');
   private elFloat = $('floats');
   private elRadar = $('radar') as HTMLCanvasElement;
@@ -886,10 +915,25 @@ export class Game {
         return `<button class="card wpn${sel ? ' sel' : ''}${poor ? ' poor' : ''}" data-w="${id}"><i style="background:${w.color}">${w.icon}</i><b>${w.name}</b><span>${w.desc}</span><u>${sel ? '已装备' : owned ? '点击装备' : '✦ ' + w.cost + ' 解锁'}</u></button>`;
       })
       .join('');
+    // 传说图鉴：局外常驻展示，跨局记录拿到过哪些传说契约，没见过的显示问号，拉动「再来一局集齐」的欲望
+    const legendDefs = CONTRACTS.filter((u) => u.legendary);
+    const legendSeen = this.meta.legends ?? {};
+    const legendGot = legendDefs.filter((u) => (legendSeen[u.id] ?? 0) > 0).length;
+    const legendCards = legendDefs
+      .map((u) => {
+        const n = legendSeen[u.id] ?? 0;
+        const got = n > 0;
+        return `<div class="card legend-dex${got ? ' got' : ' locked'}">` +
+          `<i style="background:${got ? u.color : '#3a3a4a'}">${got ? u.icon : '?'}</i>` +
+          `<b>${got ? u.name : '???'}</b><span>${got ? u.desc : '击败传说图腾 / 宝箱才会出现'}</span>` +
+          `<em>${got ? '已收录 ×' + n : '未收录'}</em></div>`;
+      })
+      .join('');
     this.elPanel.innerHTML =
       head +
       `<div class="dust">✦ 星尘 ${this.meta.dust}</div>` +
-      `<div class="sub" style="margin:4px 0 8px">选择武器</div><div class="cards">${wcards}</div>` +
+      `<div class="sub" style="margin:4px 0 8px">传说图鉴 ${legendGot}/${legendDefs.length}</div><div class="cards">${legendCards}</div>` +
+      `<div class="sub" style="margin:12px 0 8px">选择武器</div><div class="cards">${wcards}</div>` +
       `<div class="sub" style="margin:12px 0 8px">永久强化</div><div class="cards">${cards}</div>` +
       `<button class="card again" id="go"><b>${dead ? '再来一局' : '开始冒险'}</b></button>` +
       (this.state === 'won' ? `<button class="card again" id="nextPlanet"><b>前往下一星球 →</b></button>` : '');
@@ -1053,6 +1097,7 @@ export class Game {
     this.dashReady = ready;
     this.buffStep(dt);
     this.chestStep(dt);
+    this.legendaryStep(dt);
     this.spawnStep(dt);
     this.enemyStep(dt);
     this.spitStep(dt);
@@ -1098,7 +1143,8 @@ export class Game {
     this.totemCd -= dt * (bad ? 1.8 : 1);
     // 场上最多一个未立誓的普通图腾：立誓是「选一个」，不是「多拿几个」
     if (this.totemCd <= 0 && this.totems.filter((x) => x.kind !== 'zone' && !x.claimed).length === 0) {
-      this.totemCd = 14;
+      // 2026-12：14s → 12s，让「总有一个目标在等」的空窗期更短，节奏更连贯
+      this.totemCd = 12;
       this.spawnTotem(bad);
     }
     for (const k of Object.keys(this.buffs) as TotemKind[]) this.buffs[k] = 0;
@@ -1106,17 +1152,19 @@ export class Game {
       const t = this.totems[i];
       t.t += dt;
       const pop = Math.min(1, t.t * 2.5);
-      t.group.scale.setScalar(1 + (1 - pop) * -0.9 + Math.sin(pop * Math.PI) * 0.12);
+      // 传说图腾整体放大 1.35 倍：老远就能看出「这个不一样」
+      const rareScale = t.rare ? 1.35 : 1;
+      t.group.scale.setScalar((1 + (1 - pop) * -0.9 + Math.sin(pop * Math.PI) * 0.12) * rareScale);
       t.crystal.rotation.y += dt * (t.inside ? 4.5 : 2.2);
       t.crystal.position.y = 5.3 + Math.sin(t.t * 2.6) * 0.28;
       t.badge.position.y = 32.5 + Math.sin(t.t * 3) * 0.8;
-      // 持续向上冒光点（未被占领时更密，像在招手；站进去后收敛）
+      // 持续向上冒光点（未被占领时更密，像在招手；站进去后收敛；传说级更密更亮）
       t.sparkT -= dt;
       if (t.sparkT <= 0) {
-        t.sparkT = t.active ? 0.28 : 0.1;
+        t.sparkT = (t.active ? 0.28 : 0.1) * (t.rare ? 0.5 : 1);
         this.world(t.dir, 1 + Math.random() * 3, _sp);
         _sp.x += (Math.random() - 0.5) * 2;
-        this.fx.burst(_sp, TOTEM_DEF[t.kind].color, 1, 3, 0.3, 0.9);
+        this.fx.burst(_sp, t.rare ? 0xffe14a : TOTEM_DEF[t.kind].color, t.rare ? 2 : 1, 3, 0.3, 0.9);
       }
 
       t.inside = dist(t.dir, p.dir) < TOTEM_RADIUS;
@@ -1182,9 +1230,10 @@ export class Game {
       }
       (t.ring.material as THREE.MeshBasicMaterial).opacity = t.inside ? 0.95 : 0.5 + Math.sin(t.t * 4) * 0.2;
     }
+    this.legendaryActive = !!(this.sworn && this.sworn.rare);
   }
 
-  private spawnTotem(bad: boolean, force?: TotemKind) {
+  private spawnTotem(bad: boolean, force?: TotemKind, rare = false) {
     const p = this.p;
     const r = Math.random();
     let kind: TotemKind;
@@ -1212,22 +1261,29 @@ export class Game {
     this.scene.add(b.group);
 
     const arrow = document.createElement('div');
-    arrow.className = 'tarrow';
-    arrow.style.background = def.css;
-    arrow.innerHTML = `<i>${def.icon}</i><b></b>`;
+    arrow.className = 'tarrow' + (rare ? ' rare' : '');
+    arrow.style.background = rare ? '#ffd54a' : def.css;
+    arrow.innerHTML = `<i>${rare ? '★' : def.icon}</i><b></b>`;
     this.elFloat.appendChild(arrow);
     const zone = force === 'zone';
+    // 传说图腾存留更短（24s 而非 40s）：逼你立刻决定要不要冲，而不是慢慢晃过去
     this.totems.push({
-      kind, dir, tan, ...b, life: zone ? 60 : 40, t: 0, active: zone, remain: zone ? ZONE_NEED : 0,
-      inside: false, arrow, sparkT: 0, claimed: false,
+      kind, dir, tan, ...b, life: zone ? 60 : rare ? 24 : 40, t: 0, active: zone, remain: zone ? ZONE_NEED : 0,
+      inside: false, arrow, sparkT: 0, claimed: false, rare,
     });
-    // 刷出时：全屏提示 + 音效 + 地面扩散冲击环，不会错过
+    // 刷出时：全屏提示 + 音效 + 地面扩散冲击环，不会错过；传说级再加一层更华丽的音效和镜头冲击
     if (!zone) {
       sfx.spawn();
-      this.toast(this.sworn ? `${def.name}出现了！ 立誓会顶掉旧誓约 · 站进圈内` : `${def.name}出现了！ 站进圈内立誓 · 看${def.icon}字光柱`, def.css);
+      if (rare) {
+        sfx.ultReady();
+        this.shake = Math.max(this.shake, 0.45);
+        this.toast(`★ 传说·${def.name}降临！效果大幅增强，仅存留 24 秒 ★`, '#ffd54a');
+      } else {
+        this.toast(this.sworn ? `${def.name}出现了！ 立誓会顶掉旧誓约 · 站进圈内` : `${def.name}出现了！ 站进圈内立誓 · 看${def.icon}字光柱`, def.css);
+      }
     }
     this.world(dir, 1, _sp);
-    this.fx.ring(_sp, def.color, 26, 14, 0.28, 0.6);
+    this.fx.ring(_sp, rare ? 0xffd54a : def.color, rare ? 40 : 26, rare ? 20 : 14, 0.3, rare ? 0.9 : 0.6);
     if (zone) this.toast(`守点出现！ 站进圈内坚持 ${ZONE_NEED} 秒（敌人会变多）`, '#c8901a');
   }
 
@@ -1255,17 +1311,19 @@ export class Game {
     if (this.sworn && this.sworn !== t) this.breakSworn(this.sworn, '旧誓约已断');
     t.active = true;
     t.claimed = true;
-    t.remain = TOTEM_DURATION;
+    // 传说图腾立誓后持续更久（45s → 63s），效果也更猛，是全场最值得冲的目标
+    t.remain = t.rare ? TOTEM_DURATION * 1.4 : TOTEM_DURATION;
     this.sworn = t;
     t.group.visible = true;
     t.arrow.remove();
 
     this.world(t.dir, 2.5, _sp);
-    this.fx.burst(_sp, def.color, 28, 12, 0.4, 0.8);
-    this.fx.ring(_sp, def.color, 26, 15, 0.3, 0.6);
-    this.shake = Math.max(this.shake, 0.3);
+    this.fx.burst(_sp, def.color, t.rare ? 44 : 28, t.rare ? 16 : 12, 0.4, 0.8);
+    this.fx.ring(_sp, def.color, t.rare ? 36 : 26, t.rare ? 20 : 15, 0.3, 0.6);
+    this.shake = Math.max(this.shake, t.rare ? 0.45 : 0.3);
     sfx.totem();
-    this.toast(`已立誓：${def.name} · ${def.desc}`, def.css);
+    if (t.rare) sfx.levelup();
+    this.toast(t.rare ? `★ 立誓传说·${def.name}！效果翻倍 · ${def.desc} ★` : `已立誓：${def.name} · ${def.desc}`, t.rare ? '#ffd54a' : def.css);
   }
 
   /** 开局抽一次天敌主题：这一局该怕什么、该先捡哪张卡，都在这里说清楚 */
@@ -1314,7 +1372,7 @@ export class Game {
     const b = this.buffs;
     const p = this.p;
 
-    if (b.heal > 0) this.hp = Math.min(this.s.maxHp, this.hp + 7 * dt);
+    if (b.heal > 0) this.hp = Math.min(this.s.maxHp, this.hp + (this.legendaryActive ? 15 : 7) * dt);
 
     // 狂战之心：每 5 秒扣一层 2 点生命。低于 15% 血时停手，不至于被契约直接磨死
     if (this.bleed > 0) {
@@ -1331,7 +1389,7 @@ export class Game {
     if (b.thunder > 0) {
       this.thunderCd -= dt;
       if (this.thunderCd <= 0) {
-        this.thunderCd = 0.65;
+        this.thunderCd = this.legendaryActive ? 0.35 : 0.65;
         this.strike();
       }
     }
@@ -1476,8 +1534,36 @@ export class Game {
       x /= m; y /= m;
       t.arrow.style.left = (x * 0.5 + 0.5) * w + 'px';
       t.arrow.style.top = (-y * 0.5 + 0.5) * h + 'px';
-      t.arrow.lastElementChild!.textContent = Math.round(dist(t.dir, this.p.dir)) + 'm';
+      // 越近越「大」越紧迫：图标和边框随距离放大，把「快到手了」变成看得见的尺寸变化
+      const d = dist(t.dir, this.p.dir);
+      const near = Math.max(0, Math.min(1, 1 - d / 70));
+      const icon = t.arrow.firstElementChild as HTMLElement | null;
+      if (icon) icon.style.fontSize = (22 + near * 16) + 'px';
+      t.arrow.style.borderWidth = (3 + near * 4) + 'px';
+      t.arrow.lastElementChild!.textContent = Math.round(d) + 'm';
+      // 「心跳」加速：箭头脉冲动画随距离拉近而变快，像心跳越跳越急，把「快到手了」变成能感知的节奏
+      const rare = t.arrow.classList.contains('rare');
+      const base = rare ? 0.55 : 1.1;
+      const min = rare ? 0.28 : 0.5;
+      t.arrow.style.animationDuration = (base - near * (base - min)).toFixed(2) + 's';
     }
+  }
+
+  /**
+   * 屏幕边缘金色光晕：只要场上有传说图腾/宝箱，就给一层随距离增强的氛围光，
+   * 让玩家即使没看箭头，也能从画面边缘的"诱惑感"里意识到「附近有大奖」。
+   */
+  private legendGlowStep() {
+    let minD = Infinity;
+    for (const t of this.totems) if (t.rare) minD = Math.min(minD, dist(t.dir, this.p.dir));
+    for (const c of this.chests) if (c.rare) minD = Math.min(minD, dist(c.dir, this.p.dir));
+    if (minD === Infinity) {
+      this.elLegendGlow.style.opacity = '0';
+      return;
+    }
+    const near = Math.max(0, Math.min(1, 1 - minD / 60));
+    this.elLegendGlow.style.opacity = (0.1 + near * 0.65).toFixed(2);
+    this.elLegendGlow.style.animationDuration = (1.6 - near * 1.0).toFixed(2) + 's';
   }
 
   // ── 刷怪（比上一版温和：前 40 秒是热身，之后缓慢爬坡）
@@ -2819,7 +2905,8 @@ export class Game {
     const p = this.p;
     this.chestCd -= dt;
     if (this.chestCd <= 0 && this.chests.length < 1) {
-      this.chestCd = 40;
+      // 2026-12：40s → 34s，补给节奏更紧凑一点，减少「无事可追」的空档
+      this.chestCd = 34;
       this.spawnChest();
     }
     for (let i = this.chests.length - 1; i >= 0; i--) {
@@ -2830,12 +2917,12 @@ export class Game {
       c.group.scale.setScalar(0.2 + 0.8 * pop + Math.sin(pop * Math.PI) * 0.15);
       c.lid.rotation.x = -Math.abs(Math.sin(c.t * 2)) * 0.12;
       c.badge.position.y = 28.5 + Math.sin(c.t * 3) * 0.8;
-      // 不停地向上冒金色光点，像在招手
+      // 不停地向上冒金色光点，像在招手；传说宝箱冒得更密更亮
       c.sparkT -= dt;
       if (c.sparkT <= 0) {
-        c.sparkT = 0.12;
+        c.sparkT = c.rare ? 0.06 : 0.12;
         this.world(c.dir, 1.5 + Math.random() * 1.5, _sp);
-        this.fx.burst(_sp, Math.random() < 0.5 ? 0xffd54a : 0xfff2b0, 1, 3.5, 0.3, 0.9);
+        this.fx.burst(_sp, Math.random() < 0.5 ? 0xffd54a : 0xfff2b0, c.rare ? 2 : 1, 3.5, 0.3, 0.9);
       }
       c.group.visible = c.life > 8 || Math.floor(c.t * 6) % 2 === 0;
       if (dist(c.dir, p.dir) < 3) {
@@ -2847,7 +2934,29 @@ export class Game {
     }
   }
 
-  private spawnChest(at?: THREE.Vector3) {
+  /**
+   * 传说级目标的保底节奏：场上没有传说图腾/宝箱时才倒计时，归零必出一个（随机二选一），
+   * 用固定节奏制造「下一个传说快来了」的期待，而不是纯随机可能永远不出。
+   */
+  private legendaryStep(dt: number) {
+    if (this.totems.some((t) => t.rare) || this.chests.some((c) => c.rare)) return;
+    this.legendaryCd -= dt;
+    // 倒计时进入最后 10 秒：提前预告一次「快来了」，把等待变成明确的期待而不是纯计时器
+    if (this.legendaryCd <= 10 && this.legendaryCd > 0 && !this.legendWarned) {
+      this.legendWarned = true;
+      this.toast('传说气息正在凝聚…', '#ffb300');
+      sfx.tick();
+    }
+    if (this.legendaryCd > 0) return;
+    // 2026-12：75~110s → 60~85s，一局游戏能遇到的传说目标从 3~4 次提到 4~5 次，上头感更连续
+    this.legendaryCd = 60 + Math.random() * 25;
+    this.legendWarned = false;
+    const bad = this.weather.kind !== 'clear' && this.weather.intensity > 0.3;
+    if (Math.random() < 0.5) this.spawnTotem(bad, undefined, true);
+    else this.spawnChest(undefined, true);
+  }
+
+  private spawnChest(at?: THREE.Vector3, rare = false) {
     const dir = new THREE.Vector3();
     const tan = new THREE.Vector3();
     let ok = false;
@@ -2890,12 +2999,12 @@ export class Game {
     top.position.z = -0.8;
     group.add(lid);
     mk(new THREE.BoxGeometry(0.4, 0.5, 0.2), gold, 1.1, group).position.z = -0.85;
-    // 宝箱本体放大 1.5 倍，远看也是醒目的一团；加上金色信标
+    // 宝箱本体放大 1.5 倍（传说级再放大到 2.2 倍），远看也是醒目的一团；加上金色信标
     const inner = new THREE.Group();
     while (group.children.length) inner.add(group.children[0]);
-    inner.scale.setScalar(1.5);
+    inner.scale.setScalar(rare ? 2.2 : 1.5);
     group.add(inner);
-    const bc = makeBeacon(0xffd54a, '#d8a91a', '宝', 26);
+    const bc = makeBeacon(rare ? 0xffb300 : 0xffd54a, rare ? '#ff9d1a' : '#d8a91a', rare ? '★' : '宝', rare ? 34 : 26);
     group.add(bc.group);
     const chestShadow = blobShadow(2.6);
     group.add(chestShadow);
@@ -2905,18 +3014,24 @@ export class Game {
     conformShadowToTerrain(chestShadow, (d) => this.planet.heightAt(d));
     this.scene.add(group);
     this.world(dir, 2, _sp);
-    this.fx.ring(_sp, 0xffd54a, 22, 12, 0.26, 0.5);
+    this.fx.ring(_sp, rare ? 0xffb300 : 0xffd54a, rare ? 40 : 22, rare ? 18 : 12, 0.3, rare ? 0.9 : 0.5);
     if (!at) {
       sfx.spawn();
-      this.toast('补给宝箱出现了！ 看金色光柱', '#b8861a');
+      if (rare) {
+        sfx.ultReady();
+        this.shake = Math.max(this.shake, 0.45);
+        this.toast('★ 传说宝箱降临！三选一保底一张传说契约 ★', '#ffb300');
+      } else {
+        this.toast('补给宝箱出现了！ 看金色光柱', '#b8861a');
+      }
     }
 
     const arrow = document.createElement('div');
-    arrow.className = 'tarrow';
-    arrow.style.background = '#d8a91a';
-    arrow.innerHTML = '<i>宝</i><b></b>';
+    arrow.className = 'tarrow' + (rare ? ' rare' : '');
+    arrow.style.background = rare ? '#ffb300' : '#d8a91a';
+    arrow.innerHTML = `<i>${rare ? '★' : '宝'}</i><b></b>`;
     this.elFloat.appendChild(arrow);
-    this.chests.push({ dir, group, lid, t: 0, life: 45, arrow, badge: bc.badge, sparkT: 0 });
+    this.chests.push({ dir, group, lid, t: 0, life: rare ? 55 : 45, arrow, badge: bc.badge, sparkT: 0, rare });
   }
 
   private removeChest(i: number) {
@@ -2928,12 +3043,13 @@ export class Game {
 
   private openChest(c: Chest) {
     this.world(c.dir, 2, _sp);
-    this.fx.burst(_sp, 0xffd54a, 36, 13, 0.4, 0.9);
-    this.fx.ring(_sp, 0xffe9a0, 24, 14, 0.3, 0.6);
-    this.shake = Math.max(this.shake, 0.4);
+    this.fx.burst(_sp, 0xffd54a, c.rare ? 54 : 36, c.rare ? 16 : 13, 0.4, 0.9);
+    this.fx.ring(_sp, 0xffe9a0, c.rare ? 36 : 24, c.rare ? 18 : 14, 0.3, 0.6);
+    this.shake = Math.max(this.shake, c.rare ? 0.55 : 0.4);
     sfx.totem();
-    this.toast('宝箱：三份契约，选一份承担', '#d8a91a');
-    this.queue.push({ label: '宝箱契约', mode: 'contract' });
+    if (c.rare) sfx.levelup();
+    this.toast(c.rare ? '★ 传说宝箱：三份契约，保底一张传说 ★' : '宝箱：三份契约，选一份承担', c.rare ? '#ffb300' : '#d8a91a');
+    this.queue.push({ label: c.rare ? '传说宝箱契约' : '宝箱契约', mode: 'contract', rareChest: c.rare });
     this.showNext();
   }
 
@@ -3077,14 +3193,14 @@ export class Game {
       }
       const contract = item.mode === 'contract';
       const pool = (contract ? CONTRACTS : UPGRADES).filter((u) =>
-        (this.counts[u.id] ?? 0) < u.max && (!u.requires || u.requires(this)));
+        (this.counts[u.id] ?? 0) < u.max && (!u.requires || u.requires(this)) && (!u.legendary || item.rareChest));
       if (!pool.length) {
         // 该池子满了：契约折算回血，升级直接跳过
         this.queue.shift();
         if (contract) this.hp = Math.min(this.s.maxHp, this.hp + this.s.maxHp * 0.2);
         continue;
       }
-      this.choices = contract ? this.rollContract(pool) : this.rollLevel(pool);
+      this.choices = contract ? this.rollContract(pool, !!item.rareChest) : this.rollLevel(pool);
       this.picking = true;
       this.pickReady = false;
       this.renderPicker();
@@ -3130,9 +3246,17 @@ export class Game {
     return out;
   }
 
-  /** 宝箱契约：三条随机，不分权重——每条都带代价，只是取舍不同 */
-  private rollContract(pool: Upgrade[]): Upgrade[] {
+  /** 宝箱契约：三条随机，不分权重——每条都带代价，只是取舍不同；传说宝箱保底一张传说契约 */
+  private rollContract(pool: Upgrade[], rare: boolean): Upgrade[] {
     const out: Upgrade[] = [];
+    if (rare) {
+      const legends = pool.filter((u) => u.legendary);
+      if (legends.length) {
+        const pick = legends[Math.floor(Math.random() * legends.length)];
+        out.push(pick);
+        pool.splice(pool.indexOf(pick), 1);
+      }
+    }
     while (out.length < Math.min(3, pool.length)) this.draw(pool, () => 1, out);
     return out;
   }
@@ -3141,14 +3265,16 @@ export class Game {
     const c = this.counts[u.id] ?? 0;
     const tag = !real ? '· · ·' : c === 0 ? '新获得' : `Lv ${c} → ${c + 1}`;
     const cost = real && u.cost ? `<strong class="pk-cost">代价：${u.cost}</strong>` : '';
-    // 卡类徽章：让玩家一眼知道这张是「解法 / 取舍 / 成长 / 副武器」
-    const kind = !real ? '' : u.tag === 'counter'
-      ? `<span class="pk-tag counter">解法 · 克${THEMES[u.counter ?? this.theme].name}</span>`
-      : u.tag === 'stat'
-        ? '<span class="pk-tag stat">成长</span>'
-        : u.tag === 'weapon'
-          ? `<span class="pk-tag weapon">副武器${u.requires ? '·进化' : ''}</span>`
-          : '<span class="pk-tag decision">取舍</span>';
+    // 卡类徽章：让玩家一眼知道这张是「解法 / 取舍 / 成长 / 副武器 / 传说」
+    const kind = !real ? '' : u.legendary
+      ? '<span class="pk-tag legendary">★ 传说</span>'
+      : u.tag === 'counter'
+        ? `<span class="pk-tag counter">解法 · 克${THEMES[u.counter ?? this.theme].name}</span>`
+        : u.tag === 'stat'
+          ? '<span class="pk-tag stat">成长</span>'
+          : u.tag === 'weapon'
+            ? `<span class="pk-tag weapon">副武器${u.requires ? '·进化' : ''}</span>`
+            : '<span class="pk-tag decision">取舍</span>';
     // 数值预览：把「变强了多少」写成具体的数，而不是形容词
     const prev = real && u.previews
       ? u.previews(this).map((p) => `<span class="pk-prev">${p}</span>`).join('')
@@ -3170,7 +3296,19 @@ export class Game {
     this.elPicker.classList.add('show');
 
     const t0 = performance.now();
+    // 传说契约不按普通节奏定格：它排到最后、单独多转半秒，制造「大奖压轴揭晓」的悬念
+    const legendIdx = contract ? this.choices.findIndex((c) => c.legendary) : -1;
     const lockAt = [480, 680, 880];
+    if (legendIdx >= 0) {
+      let seq = 480;
+      for (let i = 0; i < 3; i++) {
+        if (i === legendIdx) continue;
+        lockAt[i] = seq;
+        seq += 220;
+      }
+      lockAt[legendIdx] = 1500;
+    }
+    const lastLock = Math.max(...lockAt);
     const locked = [false, false, false];
     let flip = false;
     const tick = () => {
@@ -3183,8 +3321,17 @@ export class Game {
         if (now >= lockAt[i]) {
           locked[i] = true;
           face.innerHTML = this.faceHtml(this.choices[i], true);
-          b.className = 'pk lock' + (contract ? ' pact' : this.choices[i].tag === 'counter' ? ' counter' : '');
-          sfx.lock();
+          b.className = 'pk lock' + (contract ? ' pact' : this.choices[i].tag === 'counter' ? ' counter' : '') + (this.choices[i].legendary ? ' legend' : '');
+          if (i === legendIdx) {
+            // 压轴揭晓：专属音效 + 全屏金光闪 + 震屏，和前两张普通契约的定格区分开
+            sfx.ultReady();
+            this.shake = Math.max(this.shake, 0.5);
+            this.elFlash.classList.remove('on');
+            void this.elFlash.offsetWidth;
+            this.elFlash.classList.add('on');
+          } else {
+            sfx.lock();
+          }
         } else {
           all = false;
           const roll = contract ? CONTRACTS : UPGRADES;
@@ -3192,7 +3339,7 @@ export class Game {
           b.className = 'pk shuf ' + (flip ? 'fa' : 'fb') + (contract ? ' pact' : '');
         }
       });
-      if (now < lockAt[2] - 200) sfx.tick();
+      if (now < lastLock - 200) sfx.tick();
       if (all) {
         window.clearInterval(this.shuffleT);
         this.pickReady = true;
@@ -3240,7 +3387,18 @@ export class Game {
     if (!contract) this.upPicks++;
     this.queue.shift();
     if (contract) {
-      this.toast(`契约生效：${u.name}｜${u.cost ? '代价 ' + u.cost : ''}`, u.color);
+      // 传说契约跨局计入图鉴：首次拿到比平时多一句「首次收录」，把「这局赚到」延伸成「账号也赚到」
+      let legendFirst = false;
+      if (u.legendary) {
+        const seen = this.meta.legends ?? (this.meta.legends = {});
+        legendFirst = !seen[u.id];
+        seen[u.id] = (seen[u.id] ?? 0) + 1;
+        save('homeEarthMeta', JSON.stringify(this.meta));
+      }
+      const msg = u.legendary
+        ? (legendFirst ? `★ 图鉴解锁：${u.name}（首次收录）★` : `★ 传说契约生效：${u.name}｜代价 ${u.cost} ★`)
+        : `契约生效：${u.name}｜${u.cost ? '代价 ' + u.cost : ''}`;
+      this.toast(msg, u.legendary ? '#ffb300' : u.color);
     } else if (u.tag === 'counter' && had === 0) {
       // 第一次拿到解法卡，直接说清楚它改了哪条规则，而不是让玩家自己去猜
       const say: Record<string, string> = {
@@ -3400,6 +3558,7 @@ export class Game {
     }
     this.nextTagHud(!!bs);
     this.totemArrows();
+    this.legendGlowStep();
     this.radar();
     let html = '';
     for (const k of Object.keys(this.buffs) as TotemKind[]) {
@@ -3445,7 +3604,10 @@ export class Game {
     const be = this.nextElite - this.time;
     const bb = this.nextBoss - this.time;
     const bg = (this.seasonIdx + 1) * SEASON_LEN - this.time;
-    const html = `<b${near(bg)}>徽章 ${fs(bg)}s</b> · <i${near(be)}>精英 ${fs(be)}s</i> · <u${near(bb)}>BOSS ${fs(bb)}s</u>`;
+    // 传说图腾/宝箱的保底倒计时：还没出现时提前预告「快来了」，建立期待感
+    const legendOn = this.totems.some((t) => t.rare) || this.chests.some((c) => c.rare);
+    const legendTxt = legendOn ? '已降临！快去' : `传说 ${fs(this.legendaryCd)}s`;
+    const html = `<b${near(bg)}>徽章 ${fs(bg)}s</b> · <i${near(be)}>精英 ${fs(be)}s</i> · <u${near(bb)}>BOSS ${fs(bb)}s</u> · <em${legendOn || this.legendaryCd <= 5 ? ' style="opacity:1;filter:brightness(1.35)"' : ''}>${legendTxt}</em>`;
     if (html !== this.lastNextHtml) {
       this.elNextTag.innerHTML = html;
       this.lastNextHtml = html;

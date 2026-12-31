@@ -77,8 +77,15 @@ function radialAlphaTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+// 山脊等陡峭地形是程序化 heightAt() 连续采样算出来的，实际渲染的地形网格只是
+// 分段三角化的近似——哪怕阴影顶点已经按 heightAt() 精确贴地，这两者在陡峭处
+// 仍会有肉眼可见的微小落差，一旦阴影恰好落在「地形网格比连续高度场更高」那
+// 一侧，就会被地形整块遮住（看起来阴影缺了一角，即「被地形挡住看不全」）。
+// polygonOffset 只能把这类落差压低到一定程度，陡坡上不够用；阴影本来就是贴在
+// 地面上的装饰性软阴影，不需要被地形真遮挡，所以直接关掉深度测试，保证它永
+// 远盖在地形之上，renderOrder 已经保证它在地形之后绘制。
 const shMat = new THREE.MeshBasicMaterial({
-  color: 0x0b1020, transparent: true, opacity: 0.4, depthWrite: false,
+  color: 0x0b1020, transparent: true, opacity: 0.4, depthWrite: false, depthTest: false,
   polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6,
   alphaMap: radialAlphaTexture(),
 });
