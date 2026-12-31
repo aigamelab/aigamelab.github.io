@@ -243,6 +243,28 @@
   .dust{display:inline-block;margin:2px 0 10px;padding:4px 16px;border-radius:16px;background:rgba(255,255,255,.18);font-weight:800;color:#ffe08a}
   .dustGain{color:#ffe08a;font-size:18px}
   #panel .again{margin-top:18px}
+  /* 结算页：得失差异感——胜利用金色辉光庆祝，失败用暗红/脱色的沉重感，两者视觉量级必须拉开 */
+  .result-badge{display:inline-block;margin-bottom:6px;padding:3px 16px;border-radius:20px;font-size:12px;font-weight:800;letter-spacing:.06em}
+  .result-badge.win{background:rgba(255,213,74,.2);color:#ffd54a;border:1px solid rgba(255,213,74,.55);box-shadow:0 0 16px rgba(255,213,74,.35)}
+  .result-badge.lose{background:rgba(255,90,90,.15);color:#ff9a9a;border:1px solid rgba(255,90,90,.4)}
+  #panel.victory h2{font-size:36px;background:linear-gradient(90deg,#ffe8a3,#ffd54a 35%,#ff9f4a 65%,#ffe8a3);-webkit-background-clip:text;background-clip:text;color:transparent;
+    text-shadow:none;animation:winPop .5s cubic-bezier(.2,1.6,.4,1),winGlow 1.8s ease-in-out .5s infinite}
+  @keyframes winPop{0%{transform:scale(.55);opacity:0}65%{transform:scale(1.14)}100%{transform:scale(1);opacity:1}}
+  @keyframes winGlow{0%,100%{filter:drop-shadow(0 0 8px rgba(255,200,60,.35))}50%{filter:drop-shadow(0 0 20px rgba(255,200,60,.85))}}
+  #panel.defeat h2{color:#ff8f8f;text-shadow:0 2px 14px rgba(120,0,0,.65);animation:loseIn .55s ease-out}
+  @keyframes loseIn{0%{transform:translateY(-8px) scale(.96);opacity:0;filter:grayscale(1)}100%{transform:translateY(0) scale(1);opacity:1;filter:grayscale(0)}}
+  /* 战绩亮点：可当成截图分享的高光数据，破纪录项镶金边+角标，炫耀感要一眼看出来 */
+  .highlight-row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:12px 0 4px}
+  .highlight{position:relative;width:82px;padding:10px 4px 8px;border-radius:14px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);
+    display:flex;flex-direction:column;align-items:center;gap:2px}
+  .highlight i{font-style:normal;font-size:17px;line-height:1}
+  .highlight b{font-size:16px;font-variant-numeric:tabular-nums}
+  .highlight span{font-size:10.5px;opacity:.75}
+  .highlight.new{border-color:#ffd54a;background:rgba(255,213,74,.16);box-shadow:0 0 14px rgba(255,213,74,.4)}
+  .highlight.new em{position:absolute;top:-9px;right:-6px;font-style:normal;background:#ffd54a;color:#2b2f4a;font-size:9px;font-weight:900;border-radius:8px;padding:1px 5px;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+  /* 钩子感：和历史最佳的具体数值差距，给「再来一局」一个明确、可量化的理由 */
+  .hook{margin:8px auto 2px;font-size:13px;opacity:.88;max-width:420px}
+  .hook.record{color:#ffd54a;font-weight:800;opacity:1}
   #bossBar{position:fixed;left:50%;top:92px;transform:translateX(-50%);width:min(380px,70vw);display:none;pointer-events:none;z-index:2;text-align:center}
   #bossBar.on{display:block}
   #bossName{font-weight:900;font-size:14px;letter-spacing:2px;text-shadow:0 1px 4px #000;margin-bottom:3px;color:#ff9ac0}

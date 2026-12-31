@@ -631,6 +631,8 @@ export class Game {
   private combo = 0;
   private comboT = 0;
   private maxCombo = 0;
+  /** 本局单次命中打出过的最高伤害数字，结算页「战绩亮点」用来晒战绩 */
+  private maxHit = 0;
   private novaCd = 6;
   /** w_orbit_evo：环绕西瓜进化为黑洞西瓜（吸附+更高伤害倍率） */
   orbBlackhole = false;
@@ -667,6 +669,8 @@ export class Game {
   private finale = false;
   private finaleBoss: Enemy | null = null;
   private bossKills = 0;
+  /** 本局出现过的最长连杀数（streak 会随冷却归零，这里记它清零前的峰值） */
+  private maxStreak = 0;
   private boss: Enemy | null = null;
   private dying: { e: Enemy; t: number; bs: number; v: number }[] = [];
   private chests: Chest[] = [];
@@ -879,23 +883,43 @@ export class Game {
     // 面板里是上一局的数值，回到菜单/结算就该收起来，别让它挂在结算界面上误导人
     this.setStats(false);
     const lv = this.meta.lv;
-    const best = Number(load('homeEarthBest') ?? 0);
     const dead = this.state === 'dead' || this.state === 'won';
     const entrySuffix = this.terrainEntry ? ` · ${TERRAIN_ENTRIES[this.terrainEntry].name}` : '';
     const planetTag = this.planetLv > 0 ? ` · 第 ${this.planetLv + 1} 颗星球${entrySuffix}` : '';
-    let head: string;
+    this.elPanel.classList.remove('victory', 'defeat');
+    let head = '';
+    let highlights = '';
+    let extras = '';
     if (this.state === 'won') {
+      this.elPanel.classList.add('victory');
       head =
-        `<h2>守夜成功！</h2><div class="sub">天亮了，家园守住了 · 用时 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level}${planetTag}` +
+        `<div class="result-badge win">☀ 守夜成功</div><h2>辉煌的胜利</h2>` +
+        `<div class="sub">天亮了，家园守住了 · 用时 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level}${planetTag}` +
         (this.bossKills ? ` · 击败 Boss ×${this.bossKills}` : '') +
-        `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b>（守夜加成） · 最佳 ${fmt(best)}</div>`;
+        `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b>（守夜加成）</div>`;
     } else if (dead) {
+      this.elPanel.classList.add('defeat');
       head =
-        `<h2>倒下了…</h2><div class="sub">存活 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level} · 最高连击 ${this.maxCombo} · 四季徽章 ${this.badgeCount}/4${planetTag}` +
+        `<div class="result-badge lose">💀 倒下了</div><h2>家园陷落</h2>` +
+        `<div class="sub">存活 ${fmt(this.time)} · 击杀 ${this.kills} · 等级 ${this.level} · 四季徽章 ${this.badgeCount}/4${planetTag}` +
         (this.bossKills ? ` · 击败 Boss ×${this.bossKills}` : '') +
-        `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b> · 最佳 ${fmt(best)}</div>`;
+        `</div><div class="sub">本局获得星尘 <b class="dustGain">+${this.lastDust}</b></div>`;
     } else {
       head = `<h2>小小家园</h2><div class="sub">一颗小星球，一把果实枪。撑过春夏秋冬集满四季徽章，解锁终局 Boss，打败它守住家园。${planetTag ? '（当前' + planetTag.slice(2) + '）' : ''}</div>`;
+    }
+    // 战绩亮点 + 「差一点」钩子：只有死亡/守夜结算才有当局数据可晒
+    if (dead && this.runCompare) {
+      const cmp = this.runCompare;
+      const hi = (icon: string, val: string, label: string, isBest: boolean) =>
+        `<div class="highlight${isBest ? ' new' : ''}"><i>${icon}</i><b>${val}</b><span>${label}</span>${isBest ? '<em>破纪录</em>' : ''}</div>`;
+      highlights =
+        `<div class="highlight-row">` +
+        hi('⏱', fmt(cmp.time), '存活时间', cmp.isBestTime) +
+        hi('⚔', String(cmp.kills), '击杀数', cmp.isBestKills) +
+        hi('💥', String(Math.round(cmp.maxHit)), '最大一击', cmp.isBestHit) +
+        hi('🔥', String(cmp.maxStreak), '最长连杀', cmp.isBestStreak) +
+        `</div>`;
+      extras = this.buildResultExtras(cmp);
     }
     const cards = META.map((m) => {
       const c = lv[m.id] ?? 0;
@@ -931,6 +955,8 @@ export class Game {
       .join('');
     this.elPanel.innerHTML =
       head +
+      highlights +
+      extras +
       `<div class="dust">✦ 星尘 ${this.meta.dust}</div>` +
       `<div class="sub" style="margin:4px 0 8px">传说图鉴 ${legendGot}/${legendDefs.length}</div><div class="cards">${legendCards}</div>` +
       `<div class="sub" style="margin:12px 0 8px">选择武器</div><div class="cards">${wcards}</div>` +
@@ -979,6 +1005,41 @@ export class Game {
     this.elOverlay.classList.add('show');
   }
 
+  /** 结算页「破纪录」炫耀 + 「差一点」钩子文案：优先报喜刷新的纪录类别，
+   *  再从没破的类别里挑差距最小（百分比）的一项，具体数值对比驱动「再来一局」 */
+  private buildResultExtras(cmp: NonNullable<typeof this.runCompare>): string {
+    const broken: string[] = [];
+    if (cmp.isBestTime) broken.push('存活时间');
+    if (cmp.isBestKills) broken.push('击杀数');
+    if (cmp.isBestHit) broken.push('最大一击');
+    if (cmp.isBestStreak) broken.push('最长连杀');
+
+    const gaps: { label: string; rel: number }[] = [];
+    if (!cmp.isBestTime && cmp.bestTime > 0) {
+      const g = cmp.bestTime - cmp.time;
+      if (g > 0) gaps.push({ label: `只差 ${fmt(g)} 就追平最佳存活纪录`, rel: g / cmp.bestTime });
+    }
+    if (!cmp.isBestKills && cmp.bestKills > 0) {
+      const g = cmp.bestKills - cmp.kills;
+      if (g > 0) gaps.push({ label: `只差 ${g} 个击杀就追平纪录`, rel: g / cmp.bestKills });
+    }
+    if (!cmp.isBestHit && cmp.bestHit > 0) {
+      const g = cmp.bestHit - cmp.maxHit;
+      if (g > 0) gaps.push({ label: `只差 ${Math.round(g)} 点伤害就追平最高一击纪录`, rel: g / cmp.bestHit });
+    }
+    if (!cmp.isBestStreak && cmp.bestStreak > 0) {
+      const g = cmp.bestStreak - cmp.maxStreak;
+      if (g > 0) gaps.push({ label: `只差 ${g} 连杀就追平纪录`, rel: g / cmp.bestStreak });
+    }
+    gaps.sort((a, b) => a.rel - b.rel);
+
+    let html = '';
+    if (broken.length) html += `<div class="hook record">✦ 刷新纪录：${broken.join(' / ')}！</div>`;
+    if (gaps.length) html += `<div class="hook">${gaps[0].label}，再来一局说不定就追上了</div>`;
+    else if (!broken.length) html += `<div class="hook">✦ 这是你的第一份战绩，再来一局，立下属于你的第一个纪录！</div>`;
+    return html;
+  }
+
   private buyMeta(id: string) {
     const m = META.find((x) => x.id === id)!;
     const c = this.meta.lv[id] ?? 0;
@@ -1013,6 +1074,13 @@ export class Game {
   }
 
   private lastDust = 0;
+  /** 本局结算 vs 历史最佳的对比结果，供结算页渲染「破纪录」高光 / 「差一点」钩子文案 */
+  private runCompare: {
+    time: number; bestTime: number; isBestTime: boolean;
+    kills: number; bestKills: number; isBestKills: boolean;
+    maxHit: number; bestHit: number; isBestHit: boolean;
+    maxStreak: number; bestStreak: number; isBestStreak: boolean;
+  } | null = null;
 
   private get need(): number {
     // 曲线：4 / 10 / 24 / 55 …（每级 ×2.2 + 1，再整体 ×1.3 放慢），到 6 级之后改为平缓线性，
@@ -2456,6 +2524,7 @@ export class Game {
     this.combo++;
     this.comboT = 2.2;
     this.maxCombo = Math.max(this.maxCombo, this.combo);
+    this.maxHit = Math.max(this.maxHit, dmg);
     this.addFury(0.12, dist(e.dir, this.p.dir));
     this.world(e.dir, 1.4 * (e.group.scale.y), _sp);
     this.fx.burst(_sp, crit ? 0xffd54a : 0xffffff, crit ? 12 : 6, crit ? 11 : 8, crit ? 0.3 : 0.28, 0.4);
@@ -2820,6 +2889,7 @@ export class Game {
       sfx.kill(this.combo, big, isBoss);
       this.streak++;
       this.streakT = 1.15;
+      this.maxStreak = Math.max(this.maxStreak, this.streak);
       const n = isBoss ? 12 : e.elite ? 5 : 1;
       for (let k = 0; k < n; k++) this.dropGem(e.dir, big ? e.xp / n : e.xp, false);
       if (big || Math.random() < 0.06) this.dropGem(e.dir, 0, true);
@@ -3458,9 +3528,29 @@ export class Game {
     } else {
       sfx.die();
     }
-    const best = Number(load('homeEarthBest') ?? 0);
-    const isBest = this.time > best;
-    if (isBest) save('homeEarthBest', String(Math.floor(this.time)));
+    const bestTimePrev = Number(load('homeEarthBest') ?? 0);
+    const isBestTime = this.time > bestTimePrev;
+    if (isBestTime) save('homeEarthBest', String(Math.floor(this.time)));
+    // 战绩记录：击杀 / 最大一击 / 最长连杀各自存历史最高值，结算页靠这个对比出
+    // 「破纪录」的炫耀感，或者「只差一点」的钩子感，驱动玩家再来一局
+    const recRaw = load('homeEarthRecords');
+    const rec: { kills: number; maxHit: number; maxStreak: number } = recRaw
+      ? JSON.parse(recRaw)
+      : { kills: 0, maxHit: 0, maxStreak: 0 };
+    const isBestKills = this.kills > rec.kills;
+    const isBestHit = this.maxHit > rec.maxHit;
+    const isBestStreak = this.maxStreak > rec.maxStreak;
+    this.runCompare = {
+      time: this.time, bestTime: bestTimePrev, isBestTime,
+      kills: this.kills, bestKills: rec.kills, isBestKills,
+      maxHit: this.maxHit, bestHit: rec.maxHit, isBestHit,
+      maxStreak: this.maxStreak, bestStreak: rec.maxStreak, isBestStreak,
+    };
+    save('homeEarthRecords', JSON.stringify({
+      kills: Math.max(rec.kills, this.kills),
+      maxHit: Math.max(rec.maxHit, this.maxHit),
+      maxStreak: Math.max(rec.maxStreak, this.maxStreak),
+    }));
     // 星尘结算：存活越久、击杀越多、击败 Boss 越多，获得越多；守夜成功额外 +60%
     let dust = Math.floor(this.kills / 4 + this.time / 12 + this.bossKills * 25);
     if (won) dust = Math.floor(dust * 1.6) + 40;

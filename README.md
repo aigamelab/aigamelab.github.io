@@ -22,11 +22,11 @@
 │   │   ├── meta.json          门户注册信息
 │   │   ├── cover.svg          封面（1200×750）
 │   │   └── dist/              构建产物（不入库）
-│   └── WeaponMaster/          原生 Canvas + 自写 CommonJS 打包
+│   └── AssassinLines/         原生 Canvas + 自写 CommonJS 打包
 │       ├── meta.json
 │       ├── cover.svg
 │       ├── index.html
-│       ├── build-web.js       把 js/ 打包成 dist/web-bundle.js
+│       ├── build-web.js       把 js/ 打包成 dist/bundle.js
 │       └── dist/              构建产物（不入库）
 ├── .github/workflows/deploy.yml
 └── package.json               仅用于 npm scripts，无运行时依赖
@@ -113,12 +113,12 @@ GitHub Pages 会把站点部署在 `https://aigamelab.github.io/`，游戏位于
 
 ## 技术栈评估
 
-现有两款游戏都能零改造上 Pages，但各自约束不同：
+现有游戏都能零改造上 Pages，但两种技术栈各自约束不同：
 
 | 游戏 | 技术栈 | 适配性 | 注意点 |
 | --- | --- | --- | --- |
 | 小小家园 | Vite + TypeScript + Three.js | 完全适配 | 需 `base: './'`；Three.js 打包后约 600 KB，首屏可接受 |
-| 武器大师 | 原生 JS + Canvas 2D，自写 CommonJS 打包 | 完全适配 | CommonJS 脚本要求仓库根 `package.json` **不能**有 `"type": "module"`，否则 `node build-web.js` 会失败 |
+| 刺客线条 | 原生 JS + Canvas 2D，自写 CommonJS 打包 | 完全适配 | CommonJS 脚本要求仓库根 `package.json` **不能**有 `"type": "module"`，否则 `node build-web.js` 会失败 |
 
 后续新游戏只要满足「纯静态 + 相对路径 + 产物含 `index.html`」，都无需改动门户代码。
 

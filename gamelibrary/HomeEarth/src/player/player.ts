@@ -40,6 +40,13 @@ const CROSSFADE = 0.15;
 // 基准点经过人工对照确认脚步落点和位移不打滑；其余速度按比例缩放播放倍速。
 const WALK_ANIM_REF_SPEED = WALK;
 const RUN_ANIM_REF_SPEED = WALK * SPRINT;
+// Mixamo 原始 Walking_A 本身节奏偏慢，哪怕按上面基准严丝合缝对齐位移也会显得
+// 是老年人散步。单独给步频再乘一档「步子变快变密而不是变大」的倍率——方向是
+// 让脚比地面移动得更快，只会显得走得更精神、更急促，不会出现脚跟不上地面的
+// 滑步观感（滑步是反方向：脚比地面慢）。跑步本身的 clip 节奏已经够有力，只需
+// 轻微提一点保持和走路衔接时不违和。
+const WALK_GAIT_BOOST = 1.3;
+const RUN_GAIT_BOOST = 1.1;
 
 const _right = new THREE.Vector3();
 const _move = new THREE.Vector3();
@@ -424,7 +431,7 @@ export class Player {
    * 位移变慢/变快但脚步还按固定节奏播放，看起来像在滑步。refSpeed 是该循环
    * 动作「原速播放（timeScale=1）时视觉上不打滑」对应的位移速度基准。
    */
-  private syncLoopTimeScale(refSpeed: number) {
+  private syncLoopTimeScale(refSpeed: number, gait = 1) {
     const action = this.actions.get(this.currentLoop);
     if (!action || refSpeed <= 0) return;
     // 下限原先是 0.5：虚拟摇杆没推到底（mag<1）、贴墙滑动按偏转角打折（最低到
@@ -432,7 +439,9 @@ export class Player {
     // 一旦被下限顶住，脚步会比实际位移明显更快，这正是「移动变慢了但还在滑步」
     // 的根源。下调到 0.15，只在速度已经逼近 Idle 切换阈值（0.2）时才会贴地板，
     // 那个区间肉眼基本看不出来，但覆盖了绝大多数会被用户感知到的减速场景。
-    const scale = THREE.MathUtils.clamp(this.speed / refSpeed, 0.15, 2.2);
+    // gait（WALK_GAIT_BOOST/RUN_GAIT_BOOST）在「脚比地面移动快」方向上叠加，
+    // 只会让步子更密更急促，不改变这里本来就调好的防滑步基准。
+    const scale = THREE.MathUtils.clamp((this.speed / refSpeed) * gait, 0.15, 2.2);
     action.setEffectiveTimeScale(scale);
   }
 
@@ -466,10 +475,10 @@ export class Player {
         this.crossTo('Jump_Idle', 0.12);
       } else if (this.speed > RUN_SPEED_THRESHOLD) {
         this.crossTo('Running_A');
-        this.syncLoopTimeScale(RUN_ANIM_REF_SPEED);
+        this.syncLoopTimeScale(RUN_ANIM_REF_SPEED, RUN_GAIT_BOOST);
       } else if (this.speed > 0.2) {
         this.crossTo('Walking_A');
-        this.syncLoopTimeScale(WALK_ANIM_REF_SPEED);
+        this.syncLoopTimeScale(WALK_ANIM_REF_SPEED, WALK_GAIT_BOOST);
       } else {
         this.crossTo('Idle', 0.2);
       }
