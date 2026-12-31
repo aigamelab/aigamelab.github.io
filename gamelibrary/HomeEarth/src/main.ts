@@ -40,6 +40,7 @@ const planet = new Planet(planetSeed, planetTint, planetEntry);
 scene.add(planet.group);
 
 const weather = new Weather(PLANET_R);
+(window as any).__weather = weather; // TEMP-DEBUG: 近远景天色衔接验证用，验证后移除
 const sky = new Sky();
 scene.add(weather.group, sky.group);
 
@@ -52,6 +53,7 @@ const game = new Game(scene, planet, player, camera, weather, planetLv, planetEn
 const dayNight = new DayNight(scene);
 (window as any).__dayNight = dayNight; // TEMP-DEBUG: 怪物染色评估用，验证后移除
 const follow = new FollowCamera(camera, planet);
+(window as any).__follow = follow; // TEMP-DEBUG: 近远景天色衔接验证用，验证后移除
 const input = new Input(canvas);
 
 function resize() {

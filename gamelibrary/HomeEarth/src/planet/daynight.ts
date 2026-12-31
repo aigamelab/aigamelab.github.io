@@ -87,6 +87,10 @@ export class DayNight {
 
     this.bg.copy(NIGHT_BG).lerp(DAY_BG, d).lerp(OVERCAST_BG, overcast * d * (1 - zoomOut)).lerp(NIGHT_BG, zoomOut);
     this.bg.lerp(tint, 0.28 * d * (1 - zoomOut));
+    // 贴地视角也往深空藏青调上靠一点：拉远看到的「深空色」和拉近的地面天空色本来反差太大，
+    // 这一步只在没拉远时生效（(1-zoomOut) 封顶），夜里 bg 本就已经是 NIGHT_BG，混自己没有变化，
+    // 白天/阴天靠色就会明显更深、更贴近太空那种氛围，同时昼夜区分还在
+    this.bg.lerp(NIGHT_BG, 0.24 * (1 - zoomOut));
     (this.stars.material as THREE.PointsMaterial).opacity = Math.max((1 - d) * (1 - overcast * 0.8), zoomOut);
     this.sunMesh.visible = overcast < 0.4;
 
