@@ -566,6 +566,8 @@ export class Game {
   private ultStrikeT = 0;
   private ultMult = 1;
   private ultCount = 0;
+  /** 镜头「天降重锤」砸回近景那一帧是否已经补过冲击——每次开大重置一次，只补一次 */
+  private ultLanded = false;
   private meteors: { dir: THREE.Vector3; t: number; dur: number; hit: THREE.Vector3; lean: THREE.Vector3 }[] = [];
   private mpool: InstPool;
   private elUlt = $('ultBtn');
@@ -2944,6 +2946,7 @@ export class Game {
     this.ultT = 4.5;
     this.ultStrikeT = 0.2;
     this.ultCount++;
+    this.ultLanded = false;
     // 连击越高，陨石越痛：最多 ×2.5
     this.ultMult = 1 + Math.min(1.5, this.combo / 40);
     this.invuln = Math.max(this.invuln, 4.5);
@@ -3006,6 +3009,22 @@ export class Game {
     // 主角身上的金色光环
     if (Math.random() < 0.6) this.fx.burst(this.world(p.dir, 0.4, _sp), Math.random() < 0.5 ? 0xffd54a : 0xff9a3a, 1, 5, 0.3, 0.6);
 
+    // 镜头「天降重锤」在 ultPunch 曲线的 el=0.95s（即 ultT 降到 4.5-0.95=3.55）砸回近景——
+    // 之前这里只是镜头自己弹回去，没有配套的震屏/冲击/音效，砸地这一下完全没有分量，
+    // 2026-12：补一次仅触发一回的实打实冲击，让「推上天→砸回地」真正有「落地」的感觉。
+    if (!this.ultLanded && this.ultT <= 4.5 - 0.95) {
+      this.ultLanded = true;
+      this.shake = Math.max(this.shake, 1.1);
+      this.kick = Math.max(this.kick, 2);
+      this.hitStop = Math.max(this.hitStop, 0.12);
+      sfx.thunder();
+      this.world(p.dir, 0.3, _sp);
+      this.fx.ring(_sp, 0xffe9a0, 30, 22, 0.32, 0.6);
+      this.fx.ring(_sp, 0xff9a30, 22, 15, 0.24, 0.45);
+      this.fx.burst(_sp, 0xffd54a, 32, 14, 0.55, 0.75);
+      this.fx.burst(_sp, 0xffffff, 10, 6, 0.3, 0.4);
+    }
+
     this.ultStrikeT -= dt;
     while (this.ultStrikeT <= 0 && this.ultT > 0.3) {
       this.ultStrikeT += 0.085;
@@ -3013,8 +3032,11 @@ export class Game {
     }
     if (this.ultT <= 0) {
       this.toast('大招结束', '#7a7f9a');
+      this.shake = Math.max(this.shake, 0.4);
+      this.kick = Math.max(this.kick, 0.8);
       this.world(p.dir, 0.4, _sp);
-      this.fx.ring(_sp, 0xffd54a, 20, 12, 0.25, 0.5);
+      this.fx.ring(_sp, 0xffd54a, 26, 16, 0.3, 0.55);
+      this.fx.burst(_sp, 0xffd54a, 16, 9, 0.4, 0.5);
     }
   }
 
