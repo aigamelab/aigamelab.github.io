@@ -21,6 +21,13 @@ export class FollowCamera {
   shake = 0;
   /** 镜头冲击（FOV 瞬间收缩） */
   kick = 0;
+  /**
+   * 大招镜头「天降重锤」：0..1，由 Game.ultPunch 写入，叠进 zoomOut。
+   * 不碰 zoom/zoomTarget 本身——大招结束后镜头精确弹回玩家手动缩放的那一档；
+   * 背景色/雾效/天空/水波纹都读 zoomOut，这一下会连带自动切到远景状态，
+   * 把拉远才看得到的深空视角当成开大的奖励亮出来。
+   */
+  ultPunch = 0;
   private pos = new THREE.Vector3();
   private lookAt = new THREE.Vector3();
   private upv = new THREE.Vector3(0, 1, 0);
@@ -29,7 +36,7 @@ export class FollowCamera {
   constructor(public camera: THREE.PerspectiveCamera, private planet: Planet) {}
 
   get zoomOut(): number {
-    return smoothstep(0, 1, this.zoom);
+    return Math.max(smoothstep(0, 1, this.zoom), this.ultPunch);
   }
 
   update(dt: number, player: Player) {

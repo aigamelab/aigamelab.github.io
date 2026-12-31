@@ -96,6 +96,7 @@ function frame(now: number) {
   if (!frozen) {
     follow.shake = game.shake;
     follow.kick = game.kick;
+    follow.ultPunch = game.ultPunch;
     follow.update(dt, player);
     weather.update(dt, player.dir, player.heading, follow.zoomOut, renderer.domElement.height / (2 * Math.tan((camera.fov * Math.PI) / 360)), game.season);
     dayNight.lantern.position.copy(player.worldPos).addScaledVector(player.dir, 4);

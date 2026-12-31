@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { Planet, PLANET_R, type TerrainEntryId } from '../planet/terrain';
 import { Player, DASH_COOLDOWN } from '../player/player';
 import { rotateAlong, tangentToward, orient, dist, randomTangent } from './sphere';
+import { smoothstep } from '../noise';
 import { InstPool, Particles, blobShadow, conformShadowToTerrain, crystalGeometry, heartGeometry } from './fx';
 import { Drape } from './drape';
 import { load, save } from '../storage';
@@ -561,6 +562,21 @@ export class Game {
   private elCBar = $('cBar');
   private lastTier = -1;
 
+  /**
+   * 大招镜头「天降重锤」：起手停留（0~0.15s）→ 升到全局深空视角（0.15~0.5s）→
+   * 停留看陨石开始砸（0.5~0.75s）→ 极速砸回地面近景（0.75~0.95s）→ 交还正常跟随。
+   * main.ts 每帧把这个值喂给 FollowCamera.ultPunch，纯读取，不改 ultT 本身。
+   */
+  get ultPunch(): number {
+    if (this.ultT <= 0) return 0;
+    const el = 4.5 - this.ultT;
+    if (el < 0.15) return 0;
+    if (el < 0.5) return smoothstep(0, 1, (el - 0.15) / 0.35);
+    if (el < 0.75) return 1;
+    if (el < 0.95) return 1 - smoothstep(0, 1, (el - 0.75) / 0.2);
+    return 0;
+  }
+
   /** 带图腾加成的当前伤害 */
   get dmg(): number {
     // 连击越高伤害越高：每 5 连击 +4%，最多 +40%（2026-12：原 3%/30% 太肉，手感不够）
@@ -679,6 +695,14 @@ export class Game {
   /** 本次冲刺已经擦过的威胁：一次冲刺对同一个敌人只兑换一次 i-frame */
   private grazed = new Set<Enemy | Spit>();
   private grazeFlashT = 0;
+  /**
+   * 冲刺超载：位移后的伤害加成窗口。安全冲刺给基础倍率，贴身擦过的威胁越多倍率越高
+   * （复用 grazed 的计数），damage() 统一乘 overloadMult；wasDashing 用来在 step() 里
+   * 识别「冲刺刚刚结束」这一帧，不用改 Player 内部状态。
+   */
+  private overloadT = 0;
+  private overloadMult = 1;
+  private wasDashing = false;
   private spits: Spit[] = [];
   private spool: InstPool;
   private nextBoss = 180;
@@ -903,6 +927,41 @@ export class Game {
       this.floatNum(_sp, 0, false, '擦身');
       sfx.ready();
     }
+  }
+
+  /**
+   * 冲刺超载：冲刺刚结束那一帧结算（见 step() 里的 wasDashing 检测）。
+   * 没擦到任何威胁也给基础倍率，贴身擦过的威胁越多（复用 grazed 计数）倍率和
+   * 窗口越大，封顶 ×2.4——安全冲是小赚，贴脸冲是大赚，和「擦身闪避」换无敌同一套
+   * 贴脸博弈逻辑，人人用得上，高手能靠连续贴脸怪群滚到顶格倍率。
+   */
+  private onDashEnd() {
+    const n = this.grazed.size;
+    const mult = n <= 0 ? 1.4 : n === 1 ? 2 : n === 2 ? 2.2 : 2.4;
+    const dur = n <= 0 ? 1.0 : 1.4;
+    // 取较高者而不是直接覆盖：窗口期内再连续冲一次，不会被一次「安全冲」拉低倍率
+    this.overloadMult = Math.max(this.overloadMult, mult);
+    this.overloadT = Math.max(this.overloadT, dur);
+    const p = this.p;
+    this.world(p.dir, 0.8, _sp);
+    this.fx.ring(_sp, 0xffd54a, 18, 13, 0.3, 0.45);
+    this.fx.burst(_sp, 0xffd54a, n > 0 ? 16 : 8, 10, 0.4, 0.5);
+    this.floatNum(_sp, 0, false, `超载 ×${mult.toFixed(1)}`, 'overload');
+    sfx.ready();
+  }
+
+  /** 超载窗口倒计时；时间到之后倍率在 ~0.2s 内平滑衰减回 1，不要瞬间掉手感会很突兀 */
+  private overloadStep(dt: number) {
+    if (this.overloadT > 0) {
+      this.overloadT -= dt;
+      return;
+    }
+    if (this.overloadMult <= 1.001) {
+      this.overloadMult = 1;
+      return;
+    }
+    this.overloadMult = 1 + (this.overloadMult - 1) * Math.exp(-dt / 0.06);
+    if (this.overloadMult < 1.01) this.overloadMult = 1;
   }
 
   get paused(): boolean {
@@ -1214,6 +1273,10 @@ export class Game {
       this.fx.burst(_sp, 0xffffff, 1, 2, 0.3, 0.2);
     }
     this.grazeStep(dt);
+    // 冲刺刚结束的这一帧：按本次冲刺擦过的威胁数结算超载倍率（见 onDashEnd）
+    if (this.wasDashing && !p.dashing) this.onDashEnd();
+    this.wasDashing = p.dashing;
+    this.overloadStep(dt);
     const ready = p.dashCd <= 0;
     if (ready && !this.dashReady) sfx.ready();
     this.dashReady = ready;
@@ -2653,6 +2716,8 @@ export class Game {
       else dmg = base * mult * (crit ? 1.6 : 1) * this.frontMul;
     }
     if (this.wetPower > 0 && e.kind === 'moth') this.wetT2.set(e, this.wetPower * 0.8);
+    // 冲刺超载：覆盖所有伤害来源（主副武器/环绕瓜/陨石……），统一在这里收口
+    dmg *= this.overloadMult;
     e.hp -= dmg;
     e.flash = 1;
     e.squash = 1;
@@ -4011,6 +4076,7 @@ export class Game {
     const cd = this.p.dashCd / (DASH_COOLDOWN * this.p.dashCdMul);
     this.elDashFill.style.height = cd * 100 + '%';
     this.elDash.classList.toggle('ready', cd <= 0);
+    this.elDash.classList.toggle('overload', this.overloadMult > 1.01);
     this.elBoss.classList.toggle('on', !!bs);
     if (bs) this.elBossFill.style.width = Math.max(0, (bs.hp / bs.maxHp) * 100) + '%';
     this.comboHud();

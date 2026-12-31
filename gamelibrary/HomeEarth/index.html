@@ -120,6 +120,9 @@
   .dmg.crit{color:#ffd54a;font-size:30px}
   .dmg.graze{color:#bff2ff;font-size:22px;letter-spacing:2px;
     text-shadow:0 0 8px #3fbfe8,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
+  /* 冲刺超载：金色，和「擦身」的冰蓝区分开——擦身是「躲过了」，超载是「要爆发了」 */
+  .dmg.overload{color:#ffd54a;font-size:24px;letter-spacing:2px;
+    text-shadow:0 0 9px #ff9a1a,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
   /* 拾取反馈：经验=青绿、回血=粉色，和伤害数字（白/金）区分开，一眼看出"我赚到了" */
   .dmg.gem{color:#6ff0c8;font-size:17px;text-shadow:0 0 7px #24d9a0,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
   .dmg.heal{color:#ff9ec4;font-size:17px;text-shadow:0 0 7px #ff4f95,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000}
@@ -299,6 +302,8 @@
     background:rgba(255,255,255,.22);border:2px solid rgba(255,255,255,.4);color:#fff;font-size:14px;font-weight:700;
     touch-action:none;display:flex;align-items:center;justify-content:center;pointer-events:auto;cursor:pointer;z-index:2}
   #dashBtn.ready{border-color:#62e8c0;box-shadow:0 0 14px rgba(98,232,192,.7)}
+  /* 冲刺超载窗口：金色描边 + 脉冲，和「ready」的青绿区分开，一眼看出「现在输出在加成」 */
+  #dashBtn.overload{border-color:#ffd54a;box-shadow:0 0 16px rgba(255,170,30,.8);animation:ultPulse .5s ease-in-out infinite}
   #dashFill{position:absolute;left:0;right:0;bottom:0;height:0;background:rgba(0,0,0,.55)}
   #dashBtn span{position:relative;text-shadow:0 1px 3px #000;text-align:center;line-height:1.1}
   #dashBtn small{display:block;font-size:10px;opacity:.75;font-weight:400}
