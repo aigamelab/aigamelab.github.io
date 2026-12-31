@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { blobShadow } from './fx';
+import type { Totem } from './totem';
 
 // 模型统一走 ES import（配合 vite.config.ts 的 assetsInlineLimit 内联成 base64），
 // 和 player.ts 的武器/角色加载方式保持一致。
@@ -119,6 +120,10 @@ export interface Enemy {
   cd2: number;
   /** 由召唤者 Boss 召出的杂兵标记，驱动 setGlow 的专属染色，提醒玩家这不是该优先打的目标 */
   summoned: boolean;
+  /** 2026-12（P1 风险守卫）：超频神器刷新时附带生成的护卫才会写这个字段，指回它所
+   *  守卫的图腾；game.ts 的 reap() 靠它给对应图腾的 guardsLeft 计数，清光后自动解锁。
+   *  普通敌人恒为 undefined。 */
+  guardOf?: Totem;
   /** 终局 Boss 专属：残血过半触发阶段切换后置位，保证狂暴只触发一次 */
   enraged: boolean;
   /** 骨骼动画：模型异步加载完成前为 null */

@@ -9,7 +9,8 @@ import { Enemy, Kind, KINDS, buildEnemy, setGlow, attachEnemyModel, animateEnemy
 import { sfx } from './sfx';
 import {
   Totem, TotemKind, TOTEM_DEF, TOTEM_DURATION, TOTEM_RADIUS, MERIDIAN_REACH,
-  buildTotem, makeBeacon,
+  OVERCLOCK_KINDS, OVERCLOCK_VIGNETTE, MYSTERY_COLOR, MYSTERY_CSS,
+  buildTotem, makeBeacon, buildMysteryBeacon,
 } from './totem';
 import type { Weather } from '../weather';
 
@@ -17,6 +18,8 @@ const R = PLANET_R;
 // 2026-12：星球半径翻倍（26→52），子弹飞行速度同步翻倍，保持「子弹实际能飞多远」
 // 和锁定射程（下方 best 的 15/24/26→30/48/52）的比例不变。
 const BULLET_SPEED = 92;
+/** 超频神器种类池：P0 传说抽奖、P2 谜团信标都从这里随机抽一个 */
+const OVERCLOCK_POOL: TotemKind[] = ['stasis', 'chainbolt', 'crimson'];
 /** 四季：每季多少秒，4 季撑完一整年（春夏秋冬）才会解锁终局 Boss */
 export const SEASON_LEN = 95;
 export const SEASON_NAMES = ['春', '夏', '秋', '冬'] as const;
@@ -400,6 +403,20 @@ interface Chest {
   rare?: boolean;
 }
 
+/** 2026-12（P2 谜团信标盲盒）：图标统一是「?」，走近立刻开出一个随机结果——
+ *  大奖/超频神器/满血/一把宝石/伏击，五选一，全靠好奇心和一点赌性驱动，不是站着累计的那种。 */
+interface Mystery {
+  dir: THREE.Vector3;
+  tan: THREE.Vector3;
+  group: THREE.Group;
+  orb: THREE.Mesh;
+  badge: THREE.Sprite;
+  t: number;
+  life: number;
+  sparkT: number;
+  arrow: HTMLElement;
+}
+
 /** 焦土震击（副武器进化）留下的灼烧圈 */
 interface ScorchZone {
   dir: THREE.Vector3;
@@ -507,7 +524,12 @@ export class Game {
     pick: 1.3, crit: 0.1, regen: 0.8, homing: 0, nova: 0, vamp: 0, range: 1,
   };
 
-  private buffs: Record<TotemKind, number> = { heal: 0, power: 0, range: 0, thunder: 0, frost: 0, zone: 0 };
+  private buffs: Record<TotemKind, number> = {
+    heal: 0, power: 0, range: 0, thunder: 0, frost: 0, zone: 0,
+    stasis: 0, chainbolt: 0, crimson: 0,
+  };
+  /** 雷罚天降连锁的内部节流，避免同一帧多次命中触发连锁雪崩 */
+  private chainCd = 0;
   private totems: Totem[] = [];
   /** 当前已立誓的图腾（全场只有一个） */
   private sworn: Totem | null = null;
@@ -567,6 +589,8 @@ export class Game {
   }
 
   private slowOf(e: Enemy): number {
+    // 纪元凝滞（超频神器）：全场敌人几乎停滞，不分远近，和寒霜图腾的「范围内」区分开
+    if (this.buffs.stasis > 0) return 0.2;
     if (this.buffs.frost > 0 && dist(e.dir, this.p.dir) < 18) return this.legendaryActive ? 0.18 : 0.4;
     return 1;
   }
@@ -675,6 +699,10 @@ export class Game {
   private dying: { e: Enemy; t: number; bs: number; v: number }[] = [];
   private chests: Chest[] = [];
   private chestCd = 26;
+  private mysteries: Mystery[] = [];
+  // 独立计时，不占传说/图腾/宝箱的槽位：开局 50s 后第一次出现，之后 70~105s 一个周期，
+  // 比传说目标更稀有一档，保持「偶遇」的稀缺感
+  private mysteryCd = 50;
   xpMul = 1;
   private meta = loadMeta();
   private weapon: WeaponId = 'pistol';
@@ -720,6 +748,8 @@ export class Game {
   private elPanel = $('panel');
   private elHurt = $('hurt');
   private elLegendGlow = $('legendGlow');
+  /** 超频神器生效中的全屏氛围色罩 */
+  private elOcVignette = $('ocVignette');
   private elCombo = $('combo');
   private elFloat = $('floats');
   private elRadar = $('radar') as HTMLCanvasElement;
@@ -752,10 +782,13 @@ export class Game {
         transparent: true,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
+        // 不手动声明 instanceColor：只要这个 InstancedMesh 真的被 setColorAt 过，
+        // three.js 会在编译期自动把 `attribute vec3 instanceColor;` 注入到 shader 前缀
+        // 里（和 instanceMatrix 一样，不受这里的 #ifdef 影响）。glowPool 第一次被
+        // push() 带色时（任何一次发光特效），three.js 会用新 define 重新编译这个材质
+        // 的 program——这里如果还留着同名手动声明，就会跟自动注入的那份「重复定义」，
+        // 在那次重编译时报 WebGLProgram 编译错误（最容易在切到全局星球视角那帧撞上）。
         vertexShader:
-          '#ifdef USE_INSTANCING_COLOR\n' +
-          'attribute vec3 instanceColor;\n' +
-          '#endif\n' +
           'varying vec3 vN; varying vec3 vC; varying vec3 vV;\n' +
           'void main(){\n' +
           'vec4 mv = modelViewMatrix * instanceMatrix * vec4(position, 1.0);\n' +
@@ -1132,8 +1165,8 @@ export class Game {
     if (this.comboT <= 0) this.combo = 0;
     // 先算图腾，本帧的移速与提示立即生效，不滞后一帧
     this.totemStep(dt);
-    // 荒芜词条：地表开阔好走，全局移速 +8%
-    p.speedMul = this.s.speed * (this.terrainEntry === 'barren' ? 1.08 : 1);
+    // 荒芜词条：地表开阔好走，全局移速 +8%；血色无双（超频神器）额外 +30%
+    p.speedMul = this.s.speed * (this.terrainEntry === 'barren' ? 1.08 : 1) * (this.buffs.crimson > 0 ? 1.3 : 1);
     // 地形影响：河流/浅水减速，高地射程 +25%（高地词条下 +45%）
     const gh = this.planet.heightAt(p.dir);
     const wet = this.planet.lastFall > 0.3 || gh < 0.15;
@@ -1165,6 +1198,7 @@ export class Game {
     this.dashReady = ready;
     this.buffStep(dt);
     this.chestStep(dt);
+    this.mysteryStep(dt);
     this.legendaryStep(dt);
     this.spawnStep(dt);
     this.enemyStep(dt);
@@ -1262,12 +1296,24 @@ export class Game {
       }
       if (!t.active) {
         // 等待被占领：存留 40 秒，进度环满格呼吸，最后 7 秒闪烁
-        t.life -= dt;
+        // P1 风险守卫：护卫没清光前上锁——既不能立誓，也暂停存留倒计时，
+        // 别让玩家在打护卫的这段时间里白白看着图腾消失
+        const locked = (t.guardsLeft ?? 0) > 0;
+        if (!locked) t.life -= dt;
         t.prog.uniforms.uProg.value = 1;
         t.prog.uniforms.uAlpha.value = 0.3 + Math.sin(t.t * 4) * 0.12;
         t.group.visible = t.life > 7 || Math.floor(t.t * 6) % 2 === 0;
-        if (t.inside) this.activateTotem(t);
-        else if (t.life <= 0) { this.removeTotem(i); continue; }
+        if (t.inside) {
+          if (locked) {
+            t.guardWarnT = (t.guardWarnT ?? 0) - dt;
+            if (t.guardWarnT <= 0) {
+              t.guardWarnT = 2.2;
+              this.toast(`⚠ 先清掉 ${t.guardsLeft} 个护卫才能领取！`, '#e0452a');
+            }
+          } else {
+            this.activateTotem(t);
+          }
+        } else if (t.life <= 0) { this.removeTotem(i); continue; }
       } else {
         // 已立誓：图腾本身不限时（增益只在圈内生效），但誓约 45 秒后自然消退
         t.remain -= dt;
@@ -1301,7 +1347,10 @@ export class Game {
     this.legendaryActive = !!(this.sworn && this.sworn.rare);
   }
 
-  private spawnTotem(bad: boolean, force?: TotemKind, rare = false) {
+  /** at：P2 谜团信标开出超频神器时直接在信标原地生成+激活，跳过「找新位置」的流程；
+   *  skipGuards：同一场景下不再叠加 P1 的护卫战，盲盒自己的奖惩已经算过一遍了。
+   *  返回生成的 Totem（找不到落点时返回 undefined），供调用方立即 activateTotem()。 */
+  private spawnTotem(bad: boolean, force?: TotemKind, rare = false, at?: THREE.Vector3, skipGuards = false): Totem | undefined {
     const p = this.p;
     const r = Math.random();
     let kind: TotemKind;
@@ -1313,15 +1362,21 @@ export class Game {
     const dir = new THREE.Vector3();
     const tan = new THREE.Vector3();
     let ok = false;
-    // 2026-12：普通 13~23 → 20~34，传说 38~62——拉开跑过去的距离，
-    // 让箭头「越近越急」的心跳动画和边缘光晕真的有一段「靠近」的过程可演，
-    // 而不是一出生就已经近在咫尺，走两步就能白捡
-    const reach = force === 'zone' ? 10 + Math.random() * 6 : rare ? 38 + Math.random() * 24 : 20 + Math.random() * 14;
-    for (let i = 0; i < 10 && !ok; i++) {
-      randomTangent(p.dir, tan);
-      dir.copy(p.dir);
-      rotateAlong(dir, tan, reach / R);
-      ok = this.planet.heightAt(dir) > 0.3;
+    if (at) {
+      dir.copy(at);
+      randomTangent(dir, tan);
+      ok = true;
+    } else {
+      // 2026-12：普通 13~23 → 20~34，传说 38~62——拉开跑过去的距离，
+      // 让箭头「越近越急」的心跳动画和边缘光晕真的有一段「靠近」的过程可演，
+      // 而不是一出生就已经近在咫尺，走两步就能白捡
+      const reach = force === 'zone' ? 10 + Math.random() * 6 : rare ? 38 + Math.random() * 24 : 20 + Math.random() * 14;
+      for (let i = 0; i < 10 && !ok; i++) {
+        randomTangent(p.dir, tan);
+        dir.copy(p.dir);
+        rotateAlong(dir, tan, reach / R);
+        ok = this.planet.heightAt(dir) > 0.3;
+      }
     }
     if (!ok) return;
 
@@ -1339,14 +1394,23 @@ export class Game {
     this.elFloat.appendChild(arrow);
     const zone = force === 'zone';
     // 传说图腾存留更短（24s 而非 40s）：逼你立刻决定要不要冲，而不是慢慢晃过去
-    this.totems.push({
+    const totem: Totem = {
       kind, dir, tan, ...b, life: zone ? 60 : rare ? 24 : 40, t: 0, active: zone, remain: zone ? ZONE_NEED : 0,
       inside: false, arrow, sparkT: 0, claimed: false, rare,
-    });
+    };
+    this.totems.push(totem);
     // 刷出时：全屏提示 + 音效 + 地面扩散冲击环，不会错过；传说级再加一层更华丽的音效和镜头冲击
     if (!zone) {
       sfx.spawn();
-      if (rare) {
+      if (rare && OVERCLOCK_KINDS.has(kind)) {
+        // 超频神器：比传说图腾更高一档，措辞和配色都单独区分，别和日常的「传说」混在一起
+        sfx.ultReady();
+        this.shake = Math.max(this.shake, 0.5);
+        // P1 风险守卫：刷新时立刻围一圈精英护卫，逼你先扛住一波小规模战斗才能领取
+        if (!skipGuards) this.spawnTotemGuards(totem, dir, tan);
+        const guardMsg = totem.guardsLeft ? ` · 先清掉 ${totem.guardsLeft} 个护卫才能领取` : '';
+        this.toast(`⚡ 超频神器降临：${def.name}！${def.desc}${guardMsg} ⚡`, def.css);
+      } else if (rare) {
         sfx.ultReady();
         this.shake = Math.max(this.shake, 0.45);
         this.toast(`★ 传说·${def.name}降临！效果大幅增强，仅存留 24 秒 ★`, '#ffd54a');
@@ -1357,6 +1421,7 @@ export class Game {
     this.world(dir, 1, _sp);
     this.fx.ring(_sp, rare ? 0xffd54a : def.color, rare ? 40 : 26, rare ? 20 : 14, 0.3, rare ? 0.9 : 0.6);
     if (zone) this.toast(`守点出现！ 站进圈内坚持 ${ZONE_NEED} 秒（敌人会变多）`, '#c8901a');
+    return totem;
   }
 
   private removeTotem(i: number) {
@@ -1380,11 +1445,13 @@ export class Game {
   /** 立誓：全场只能有一个誓约。占领后图腾不限时生效。新誓约会顶掉旧的。 */
   private activateTotem(t: Totem) {
     const def = TOTEM_DEF[t.kind];
+    const overclock = OVERCLOCK_KINDS.has(t.kind);
     if (this.sworn && this.sworn !== t) this.breakSworn(this.sworn, '旧誓约已断');
     t.active = true;
     t.claimed = true;
+    // 超频神器：时长就是 TOTEM_DEF 里标注的那个短窗口（质变级效果不该和普通图腾一样长）；
     // 传说图腾立誓后持续更久（45s → 63s），效果也更猛，是全场最值得冲的目标
-    t.remain = t.rare ? TOTEM_DURATION * 1.4 : TOTEM_DURATION;
+    t.remain = overclock ? def.dur : t.rare ? TOTEM_DURATION * 1.4 : TOTEM_DURATION;
     this.sworn = t;
     t.group.visible = true;
     t.arrow.remove();
@@ -1395,7 +1462,13 @@ export class Game {
     this.shake = Math.max(this.shake, t.rare ? 0.45 : 0.3);
     sfx.totem();
     if (t.rare) sfx.levelup();
-    this.toast(t.rare ? `★ 立誓传说·${def.name}！效果翻倍 · ${def.desc} ★` : `已立誓：${def.name} · ${def.desc}`, t.rare ? '#ffd54a' : def.css);
+    if (overclock) {
+      // 入场顿帧：短暂近乎定格再弹回正常速度，把「质变降临」的瞬间单独标出来
+      this.hitStop = Math.max(this.hitStop, 0.4);
+      this.toast(`⚡ 超频：${def.name}已激活！${def.desc} ⚡`, def.css);
+    } else {
+      this.toast(t.rare ? `★ 立誓传说·${def.name}！效果翻倍 · ${def.desc} ★` : `已立誓：${def.name} · ${def.desc}`, t.rare ? '#ffd54a' : def.css);
+    }
   }
 
   /** 开局抽一次天敌主题：这一局该怕什么、该先捡哪张卡，都在这里说清楚 */
@@ -1443,6 +1516,7 @@ export class Game {
   private buffStep(dt: number) {
     const b = this.buffs;
     const p = this.p;
+    this.chainCd -= dt;
 
     if (b.heal > 0) this.hp = Math.min(this.s.maxHp, this.hp + (this.legendaryActive ? 15 : 7) * dt);
 
@@ -1593,6 +1667,7 @@ export class Game {
     const targets: { pos: THREE.Vector3; dir: THREE.Vector3; arrow: HTMLElement }[] = [
       ...this.totems.filter((t) => !t.active || t.kind === 'zone').map((t) => ({ pos: t.group.position, dir: t.dir, arrow: t.arrow })),
       ...this.chests.map((c) => ({ pos: c.group.position, dir: c.dir, arrow: c.arrow })),
+      ...this.mysteries.map((m) => ({ pos: m.group.position, dir: m.dir, arrow: m.arrow })),
     ];
     for (const t of targets) {
       _w2.copy(t.pos).project(this.camera);
@@ -1614,7 +1689,7 @@ export class Game {
       t.arrow.style.borderWidth = (3 + near * 4) + 'px';
       t.arrow.lastElementChild!.textContent = Math.round(d) + 'm';
       // 「心跳」加速：箭头脉冲动画随距离拉近而变快，像心跳越跳越急，把「快到手了」变成能感知的节奏
-      const rare = t.arrow.classList.contains('rare');
+      const rare = t.arrow.classList.contains('rare') || t.arrow.classList.contains('mystery');
       const base = rare ? 0.55 : 1.1;
       const min = rare ? 0.28 : 0.5;
       t.arrow.style.animationDuration = (base - near * (base - min)).toFixed(2) + 's';
@@ -1636,6 +1711,22 @@ export class Game {
     const near = Math.max(0, Math.min(1, 1 - minD / 60));
     this.elLegendGlow.style.opacity = (0.1 + near * 0.65).toFixed(2);
     this.elLegendGlow.style.animationDuration = (1.6 - near * 1.0).toFixed(2) + 's';
+  }
+
+  /**
+   * 超频神器生效中的全屏氛围色：和「传说目标在附近」的金色光晕是两种语义——
+   * 这个不是在诱惑你去拿，而是在宣告「质变已经发生」，所以用更浓烈、更贴色的 vignette。
+   * 临近结束的最后 2.5 秒加快闪烁节奏，像一个「快没了」的倒计时信号。
+   */
+  private ocVignetteStep() {
+    const kind = (['stasis', 'chainbolt', 'crimson'] as TotemKind[]).find((k) => this.buffs[k] > 0);
+    if (!kind) {
+      this.elOcVignette.classList.remove('on', 'ending');
+      return;
+    }
+    this.elOcVignette.style.setProperty('--oc', OVERCLOCK_VIGNETTE[kind] ?? 'rgba(255,255,255,.5)');
+    this.elOcVignette.classList.add('on');
+    this.elOcVignette.classList.toggle('ending', this.buffs[kind] <= 2.5);
   }
 
   // ── 刷怪（比上一版温和：前 40 秒是热身，之后缓慢爬坡）
@@ -2123,6 +2214,26 @@ export class Game {
     }
   }
 
+  /** P1 风险守卫：超频神器刷新时围一圈精英护卫，写法照搬 summonRing 的环形落点，
+   *  但用 elite（金色描边）而不是 summoned（紫色）染色，且归属记录在 Enemy.guardOf 上，
+   *  供 reap() 清光后给图腾解锁——把「白捡神器」变成「先扛住一波小规模战斗」。 */
+  private spawnTotemGuards(t: Totem, dir: THREE.Vector3, tan: THREE.Vector3) {
+    const n = 3 + Math.floor(Math.random() * 2); // 3~4 只，规模故意压小，别喧宾夺主变成一场团战
+    let spawned = 0;
+    for (let k = 0; k < n; k++) {
+      const ang = (k / n) * Math.PI * 2 + Math.random() * 0.4;
+      const rad = (6 + Math.random() * 3) / R;
+      const e = this.spawn(true, false, undefined, ang, rad, dir, tan);
+      if (!e) continue;
+      e.guardOf = t;
+      spawned++;
+    }
+    if (spawned > 0) {
+      t.guardsLeft = spawned;
+      t.guardWarnT = 0;
+    }
+  }
+
   /** 毒圈：持续掉血，提醒玩家别站在原地 */
   private poolStep(dt: number) {
     const p = this.p;
@@ -2502,7 +2613,7 @@ export class Game {
    * mult：调用方已算好的朝向倍率，目前只有装甲甲虫会传非 1 的值（0.6 = 正面硬壳）。
    * 只有直射子弹传它——雷电、陨石、环绕瓜这类范围伤害不该受朝向影响。
    */
-  private damage(e: Enemy, base: number, crit: boolean, mult = 1) {
+  private damage(e: Enemy, base: number, crit: boolean, mult = 1, chaining = false) {
     let dmg = base * mult * (crit ? 1.6 : 1);
     if (e.kind === 'boar' && e.state === 3) dmg *= 1.5;
     // 主题 1：燃烧的飞蛾在燃烧状态下减伤，水囊打中它就把火浇灭
@@ -2535,6 +2646,42 @@ export class Game {
     this.shake = Math.max(this.shake, crit ? 0.3 : 0.07);
     this.hitStop = Math.max(this.hitStop, crit ? 0.06 : 0.016);
     this.kick = Math.max(this.kick, crit ? 0.55 : 0.14);
+    // 雷罚天降（超频神器）：命中即起链，chaining 标记避免链上的伤害再次起链（防雪崩）
+    if (!chaining && this.buffs.chainbolt > 0 && this.chainCd <= 0) {
+      this.chainCd = 0.12;
+      this.chainBolt(e);
+    }
+  }
+
+  /** 雷罚天降：以刚命中的目标为起点，向最近的其它敌人连续劈过去，最多连锁 5 跳 */
+  private chainBolt(from: Enemy) {
+    let cur = from;
+    const hit = new Set<Enemy>([from]);
+    const dmg = this.dmg * 0.6;
+    let n = 0;
+    for (let i = 0; i < 5; i++) {
+      let next: Enemy | null = null;
+      let best = 16;
+      for (const e of this.enemies) {
+        if (e.hp <= 0 || hit.has(e)) continue;
+        const d = dist(e.dir, cur.dir);
+        if (d < best) { best = d; next = e; }
+      }
+      if (!next) break;
+      hit.add(next);
+      this.damage(next, dmg, false, 1, true);
+      const h = Math.max(this.planet.heightAt(next.dir), -0.1);
+      _col.copy(next.dir).multiplyScalar(R + h + 1.6);
+      this.fx.burst(_col, 0xfff35a, 5, 6, 0.3, 0.25);
+      this.world(next.dir, 0.3, _sp);
+      this.fx.ring(_sp, 0xfff35a, 8, 9, 0.2, 0.25);
+      cur = next;
+      n++;
+    }
+    if (n > 0) {
+      this.shake = Math.max(this.shake, 0.15);
+      sfx.thunder();
+    }
   }
 
   /** 屏幕上的飘字伤害；label 传值时改成一枚标签（如「擦身」），不显示数字；
@@ -2872,6 +3019,17 @@ export class Game {
       anyKill = true;
       anyBig = anyBig || big;
       this.kills++;
+      // P1 风险守卫：护卫死一个记一个，清光后给对应图腾解锁
+      if (e.guardOf && e.guardOf.guardsLeft) {
+        e.guardOf.guardsLeft--;
+        if (e.guardOf.guardsLeft <= 0) {
+          e.guardOf.guardsLeft = 0;
+          this.toast('护卫已清，可以领取超频神器了！', '#ffd54a');
+          this.world(e.guardOf.dir, 2, _sp);
+          this.fx.ring(_sp, 0xffd54a, 26, 14, 0.3, 0.6);
+          sfx.levelup();
+        }
+      }
       this.addFury(isBoss ? 45 : e.elite ? 12 : e.kind === 'beetle' || e.kind === 'boar' ? 3.2 : 2, dist(e.dir, this.p.dir));
       this.world(e.dir, 1.2, _sp);
       // 野火主题强度过半后，飞蛾死亡会在原地留一小片灼烧余烬（见 burnZoneStep）
@@ -3026,8 +3184,11 @@ export class Game {
     this.legendaryCd = 60 + Math.random() * 25;
     this.legendWarned = false;
     const bad = this.weather.kind !== 'clear' && this.weather.intensity > 0.3;
-    if (Math.random() < 0.5) this.spawnTotem(bad, undefined, true);
-    else this.spawnChest(undefined, true);
+    if (Math.random() < 0.5) {
+      // 传说图腾里再抽一层：有概率直接是超频神器（质变级），比普通传说更高一档、更稀缺
+      const kind = Math.random() < 0.45 ? OVERCLOCK_POOL[Math.floor(Math.random() * OVERCLOCK_POOL.length)] : undefined;
+      this.spawnTotem(bad, kind, true);
+    } else this.spawnChest(undefined, true);
   }
 
   private spawnChest(at?: THREE.Vector3, rare = false) {
@@ -3129,6 +3290,127 @@ export class Game {
     this.showNext();
   }
 
+  // ── P2 谜团信标盲盒：好奇心驱动的随机点——不知道踩上去是福是祸，全凭一股赌性
+  private mysteryStep(dt: number) {
+    const p = this.p;
+    this.mysteryCd -= dt;
+    if (this.mysteryCd <= 0 && this.mysteries.length < 1) {
+      this.mysteryCd = 70 + Math.random() * 35;
+      this.spawnMystery();
+    }
+    for (let i = this.mysteries.length - 1; i >= 0; i--) {
+      const m = this.mysteries[i];
+      m.t += dt;
+      m.life -= dt;
+      const pop = Math.min(1, m.t * 2.5);
+      m.group.scale.setScalar(1 + (1 - pop) * -0.9 + Math.sin(pop * Math.PI) * 0.12);
+      // 晶体不停自转，颜色在几个紫色调之间漂移，强调「捉摸不定」
+      m.orb.rotation.y += dt * 1.6;
+      m.orb.rotation.x += dt * 0.9;
+      m.orb.position.y = 2.6 + Math.sin(m.t * 2.2) * 0.3;
+      (m.orb.material as THREE.MeshBasicMaterial).color.setHSL(0.72 + Math.sin(m.t * 0.8) * 0.05, 0.65, 0.55 + Math.sin(m.t * 1.3) * 0.08);
+      m.badge.position.y = 26.5 + Math.sin(m.t * 3) * 0.8;
+      m.sparkT -= dt;
+      if (m.sparkT <= 0) {
+        m.sparkT = 0.14;
+        this.world(m.dir, 1 + Math.random() * 2.5, _sp);
+        this.fx.burst(_sp, Math.random() < 0.5 ? 0x9a5cff : 0xc9a0ff, 1, 3, 0.3, 0.8);
+      }
+      m.group.visible = m.life > 8 || Math.floor(m.t * 6) % 2 === 0;
+      if (dist(m.dir, p.dir) < 3) {
+        this.openMystery(m);
+        this.removeMystery(i);
+      } else if (m.life <= 0) {
+        this.removeMystery(i);
+      }
+    }
+  }
+
+  private spawnMystery() {
+    const dir = new THREE.Vector3();
+    const tan = new THREE.Vector3();
+    let ok = false;
+    // 比传说宝箱还远一点（30~50）：逼玩家明确绕路去赌一把，而不是顺路白捡
+    const reach = 30 + Math.random() * 20;
+    for (let i = 0; i < 12 && !ok; i++) {
+      randomTangent(this.p.dir, tan);
+      dir.copy(this.p.dir);
+      rotateAlong(dir, tan, reach / R);
+      ok = this.planet.heightAt(dir) > 0.3;
+    }
+    if (!ok) return;
+
+    const b = buildMysteryBeacon();
+    b.group.position.copy(dir).multiplyScalar(R + this.planet.heightAt(dir) - 0.05);
+    orient(b.group, dir, tan);
+    this.scene.add(b.group);
+
+    const arrow = document.createElement('div');
+    arrow.className = 'tarrow mystery';
+    arrow.style.background = MYSTERY_CSS;
+    arrow.innerHTML = '<i>?</i><b></b>';
+    this.elFloat.appendChild(arrow);
+
+    this.mysteries.push({ dir, tan, group: b.group, orb: b.orb, badge: b.badge, t: 0, life: 50, sparkT: 0, arrow });
+
+    sfx.spawn();
+    this.shake = Math.max(this.shake, 0.4);
+    this.toast('❓ 诡异信标出现了…… 是福是祸，走近才知道', MYSTERY_CSS);
+    this.world(dir, 1, _sp);
+    this.fx.ring(_sp, MYSTERY_COLOR, 32, 16, 0.3, 0.7);
+  }
+
+  private removeMystery(i: number) {
+    const m = this.mysteries[i];
+    this.scene.remove(m.group);
+    m.arrow.remove();
+    this.mysteries.splice(i, 1);
+  }
+
+  /** 开出盲盒：五档结果按权重抽一个，好坏都来得又快又直接，不给犹豫的时间 */
+  private openMystery(m: Mystery) {
+    this.world(m.dir, 2, _sp);
+    this.fx.burst(_sp, MYSTERY_COLOR, 40, 14, 0.35, 0.8);
+    this.fx.ring(_sp, 0xd9bfff, 30, 16, 0.3, 0.6);
+    this.shake = Math.max(this.shake, 0.5);
+    sfx.totem();
+
+    const r = Math.random();
+    if (r < 0.18) {
+      // 大奖（18%）：传说宝箱直接空投在脚下
+      this.toast('🎁 大奖！诡异信标直接炸出一只传说宝箱', '#ffb300');
+      this.spawnChest(m.dir, true);
+    } else if (r < 0.36) {
+      // 大奖（18%）：不用再找图腾也不用清护卫，超频神器直接塞给你并立即生效
+      this.toast('⚡ 大奖！诡异信标直接把一份超频神器塞进你手里', MYSTERY_CSS);
+      const kind = OVERCLOCK_POOL[Math.floor(Math.random() * OVERCLOCK_POOL.length)];
+      const t = this.spawnTotem(false, kind, true, m.dir, true);
+      if (t) {
+        t.inside = true;
+        this.activateTotem(t);
+      }
+    } else if (r < 0.51) {
+      // 中档惊喜（15%）：满血 + 一把宝石
+      this.hp = this.s.maxHp;
+      for (let k = 0; k < 6; k++) this.dropGem(m.dir, 6, false);
+      this.toast('✨ 回春！满血，还顺手掉了一把宝石', '#3fae4a');
+    } else if (r < 0.71) {
+      // 普通奖（20%）：没有风险，也没有惊喜，一把宝石而已
+      for (let k = 0; k < 8; k++) this.dropGem(m.dir, 4, false);
+      this.toast('诡异信标：开出一把宝石，不好不坏', MYSTERY_CSS);
+    } else {
+      // 伏击（29%）：瞬间围一圈精英，没有预警也没有锁——但好歹先把亏吃出来的宝石捡了
+      const n = 4 + Math.floor(Math.random() * 3);
+      for (let k = 0; k < n; k++) {
+        const ang = (k / n) * Math.PI * 2 + Math.random() * 0.4;
+        const rad = (5 + Math.random() * 3) / R;
+        this.spawn(true, false, undefined, ang, rad, m.dir, m.tan);
+      }
+      for (let k = 0; k < 4; k++) this.dropGem(m.dir, 5, false);
+      this.toast(`⚠ 伏击！${n} 只精英破土而出——先把宝石捡了再跑或打`, '#e0452a');
+    }
+  }
+
   private dropGem(dir: THREE.Vector3, val: number, heart: boolean) {
     if (this.gems.length >= 300) {
       if (!heart) this.addXp(val);
@@ -3221,6 +3503,15 @@ export class Game {
 
   private hurt(d: number) {
     d *= this.takenMul;
+    // 血色无双（超频神器）：伤害全部反转成治疗，贴脸打反而是在回血，逼玩家主动冲进怪堆
+    if (this.buffs.crimson > 0) {
+      this.hp = Math.min(this.s.maxHp, this.hp + d);
+      this.invuln = 0.3;
+      this.fx.burst(this.world(this.p.dir, 2.5, _w2), 0xff2a4a, 10, 7, 0.3, 0.5);
+      this.floatNum(_w2, d, false, undefined, 'heal');
+      sfx.heal();
+      return;
+    }
     this.hp -= d;
     this.invuln = 0.9;
     this.shake = Math.max(this.shake, 0.9);
@@ -3648,13 +3939,28 @@ export class Game {
     this.elScore.textContent = this.finale
       ? `${fmt(this.time)}  ·  守夜之夜  ·  击败最后一只 Boss${planetSuffix}`
       : `${fmt(this.time)}  ·  击杀 ${this.kills}  ·  ${SEASON_NAMES[this.season]}季 · 徽章 ${this.badgeCount}/4${planetSuffix}`;
+    // 四季徽章进度环：当前这一季不再只是「点亮/未点亮」两态，而是实时画出一个 0→100% 的进度环，
+    // 「还差多久点亮下一个徽章」直接摆在屏幕上一眼可读；最后 8 秒额外加一个脉冲提示临近
+    const curActive = this.badgeCount < 4;
     for (let i = 0; i < 4; i++) {
-      this.elSeasonWheel[i].classList.toggle('got', this.badges[i]);
-      this.elSeasonWheel[i].classList.toggle('cur', i === this.season);
+      const el = this.elSeasonWheel[i];
+      el.classList.toggle('got', this.badges[i]);
+      const isCur = curActive && i === this.season;
+      el.classList.toggle('cur', isCur);
+      if (isCur) {
+        const segStart = i * SEASON_LEN;
+        const p = Math.max(0, Math.min(1, (this.time - segStart) / SEASON_LEN));
+        el.style.setProperty('--p', p.toFixed(3));
+        const remain = (i + 1) * SEASON_LEN - this.time;
+        el.classList.toggle('near', remain > 0 && remain <= 8);
+      } else {
+        el.classList.remove('near');
+      }
     }
     this.nextTagHud(!!bs);
     this.totemArrows();
     this.legendGlowStep();
+    this.ocVignetteStep();
     this.radar();
     let html = '';
     for (const k of Object.keys(this.buffs) as TotemKind[]) {

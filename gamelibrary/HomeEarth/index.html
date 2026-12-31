@@ -36,11 +36,20 @@
   #hpText{position:absolute;left:0;right:0;top:0;text-align:center;font-size:12px;line-height:20px;font-weight:700;text-shadow:0 1px 2px #000}
   #score{position:fixed;left:0;right:150px;top:44px;text-align:center;font-size:17px;font-weight:700;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.7)}
   #seasonWheel{position:fixed;left:0;right:150px;top:68px;display:flex;justify-content:center;gap:7px;pointer-events:none;z-index:2}
-  .sw{width:26px;height:26px;border-radius:50%;background:rgba(10,14,40,.5);border:2px solid rgba(255,255,255,.35);
+  .sw{position:relative;width:26px;height:26px;border-radius:50%;background:rgba(10,14,40,.5);border:2px solid rgba(255,255,255,.35);
     display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;color:rgba(255,255,255,.65);
     text-shadow:0 1px 2px #000;transition:transform .2s,border-color .2s,background .2s,box-shadow .2s}
   .sw.cur{border-color:#ffd54a;box-shadow:0 0 10px rgba(255,213,74,.6);transform:scale(1.18);color:#fff}
   .sw.got{background:linear-gradient(145deg,#ffd54a,#e8761a);border-color:#fff3b0;color:#2b2f4a}
+  /* 当前季节的进度环：--p 由 JS 实时写入 0→1，一眼看出「还差多久点亮下一枚徽章」，强化目标感 */
+  .sw.cur::before{content:'';position:absolute;inset:-5px;border-radius:50%;pointer-events:none;
+    background:conic-gradient(#ffe8a3 calc(var(--p,0)*360deg),rgba(255,255,255,.18) 0);
+    -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 3px));
+            mask:radial-gradient(farthest-side,transparent calc(100% - 3px),#000 calc(100% - 3px));
+    transition:background .2s linear}
+  .sw.cur.near{animation:swNear .55s ease-in-out infinite}
+  .sw.cur.near::before{filter:brightness(1.5) saturate(1.3)}
+  @keyframes swNear{0%,100%{transform:scale(1.18)}50%{transform:scale(1.34)}}
   #hurt{position:fixed;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 120px 30px rgba(255,40,60,.7)}
   #hurt.on{animation:hurt .45s ease-out}
   @keyframes hurt{from{opacity:1}to{opacity:0}}
@@ -48,6 +57,12 @@
   #legendGlow{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:2;
     box-shadow:inset 0 0 160px 50px rgba(255,179,0,.6);transition:opacity .35s;animation:legendPulse 1.4s ease-in-out infinite}
   @keyframes legendPulse{50%{box-shadow:inset 0 0 210px 75px rgba(255,205,60,.78)}}
+  /* 超频神器生效中的全屏氛围色：质变级效果独有的「这次不一样」视觉标记，--oc 由 JS 按神器种类切换 */
+  #ocVignette{position:fixed;inset:0;pointer-events:none;opacity:0;z-index:2;transition:opacity .4s;
+    box-shadow:inset 0 0 220px 90px var(--oc, rgba(255,255,255,.5))}
+  #ocVignette.on{opacity:.85;animation:ocPulse 1.1s ease-in-out infinite}
+  #ocVignette.on.ending{animation:ocPulse .45s ease-in-out infinite}
+  @keyframes ocPulse{50%{opacity:.5}}
   #radar{position:fixed;right:12px;top:122px;width:118px;height:118px;border-radius:50%;pointer-events:none;z-index:2;
     background:rgba(10,16,40,.55);border:2px solid rgba(255,255,255,.4);box-shadow:0 2px 10px rgba(0,0,0,.4)}
   #radarLegend{position:fixed;right:12px;top:243px;width:118px;text-align:center;font-size:10px;opacity:.7;pointer-events:none;text-shadow:0 1px 2px #000}
@@ -96,6 +111,9 @@
   /* 传说级目标：描边更粗更亮，跳得更快更夸张，老远就知道「这个不一样」 */
   .tarrow.rare{border-color:#fff3c4;box-shadow:0 3px 14px rgba(0,0,0,.55),0 0 26px rgba(255,179,0,.85);animation:pulseRare .55s ease-in-out infinite}
   @keyframes pulseRare{50%{transform:translate(-50%,-50%) scale(1.22)}}
+  /* 2026-12（P2 谜团信标）：同样的跳动节奏，但换成紫色光晕，别和金色的「传说」搞混——
+   * 这玩意儿不是「更强的传说」，是「不知道会开出什么」 */
+  .tarrow.mystery{border-color:#e4d4ff;box-shadow:0 3px 14px rgba(0,0,0,.55),0 0 26px rgba(154,92,255,.85);animation:pulseRare .55s ease-in-out infinite}
   #floats{position:fixed;inset:0;pointer-events:none;overflow:hidden;z-index:3}
   .dmg{position:absolute;transform:translate(-50%,-50%);font-weight:800;font-size:19px;color:#fff;
     text-shadow:0 0 3px #000,0 2px 0 #000,2px 0 0 #000,-2px 0 0 #000;animation:dmgUp .65s ease-out forwards}
@@ -290,6 +308,7 @@
 <canvas id="game"></canvas>
 <div id="hurt"></div>
 <div id="legendGlow"></div>
+<div id="ocVignette"></div>
 <div id="floats"></div>
 <div id="buffs"></div>
 <canvas id="radar" width="236" height="236"></canvas>

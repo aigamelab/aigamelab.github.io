@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PALETTE } from '../palette';
 import type { Drape } from './drape';
 
-export type TotemKind = 'heal' | 'power' | 'range' | 'thunder' | 'frost' | 'zone';
+export type TotemKind = 'heal' | 'power' | 'range' | 'thunder' | 'frost' | 'zone' | 'stasis' | 'chainbolt' | 'crimson';
 
 export const TOTEM_DEF: Record<TotemKind, { name: string; icon: string; color: number; css: string; dur: number; desc: string }> = {
   heal: { name: '回春图腾', icon: '愈', color: 0x5fd36a, css: '#3fae4a', dur: 30, desc: '范围内持续回血' },
@@ -11,6 +11,21 @@ export const TOTEM_DEF: Record<TotemKind, { name: string; icon: string; color: n
   thunder: { name: '雷霆图腾', icon: '雷', color: 0xffe14a, css: '#d8a91a', dur: 30, desc: '范围内天降雷击（雨天限定）' },
   zone: { name: '守点', icon: '守', color: 0xffc83a, css: '#c8901a', dur: 15, desc: '在圈内坚持到进度走完' },
   frost: { name: '寒霜图腾', icon: '冰', color: 0x9fe8ff, css: '#3aa6c8', dur: 30, desc: '范围内敌人大幅减速（雪天限定）' },
+  // ── 超频神器（2026-12 新增）：比传说图腾更高一档，效果是「质变」而非数值加成，
+  // 时长刻意压得很短，制造一段和日常玩法明显不同的高光窗口。只会从传说保底池里抽到。
+  stasis: { name: '纪元凝滞', icon: '滞', color: 0x8fd0ea, css: '#5fa8c8', dur: 10, desc: '全场敌人几乎停滞，你不受影响' },
+  chainbolt: { name: '雷罚天降', icon: '链', color: 0xfff35a, css: '#e0c01a', dur: 12, desc: '每次命中连锁劈向附近的敌人' },
+  crimson: { name: '血色无双', icon: '血', color: 0xff2a4a, css: '#c81a34', dur: 8, desc: '受到的伤害全部转化为治疗，移速 +30%' },
+};
+
+/** 超频神器种类集合：供 game.ts 判断是否走「质变」逻辑而非普通数值加成 */
+export const OVERCLOCK_KINDS: ReadonlySet<TotemKind> = new Set(['stasis', 'chainbolt', 'crimson']);
+
+/** 超频神器生效时的全屏氛围色：和传说图腾的金色光晕区分开，宣告「这次不一样」 */
+export const OVERCLOCK_VIGNETTE: Partial<Record<TotemKind, string>> = {
+  stasis: 'rgba(130,210,255,.55)',
+  chainbolt: 'rgba(255,224,80,.5)',
+  crimson: 'rgba(255,30,60,.55)',
 };
 
 export interface Totem {
@@ -39,6 +54,12 @@ export interface Totem {
   claimed: boolean;
   /** 传说级：场均稀有刷新，体型更大、效果更猛、存留更短，逼你立刻决策 */
   rare?: boolean;
+  // 2026-12（P1 风险守卫）：超频神器刷新时附带的一圈精英护卫——
+  /** 剩余护卫数。>0 时图腾处于「上锁」状态：走进圈内也无法立誓，且暂停存留倒计时
+   *  （别让玩家边打护卫边看着图腾白白消失）；护卫清光后清零，自动解锁。 */
+  guardsLeft?: number;
+  /** 上锁期间站在圈内的警告提示节流计时，避免每帧刷屏 */
+  guardWarnT?: number;
 }
 
 /** 誓约生效半径（世界距离）：走出这个距离誓约自动解除，图腾消失
@@ -205,4 +226,35 @@ export function makeBeacon(color: number, css: string, icon: string, height: num
   badge.renderOrder = 10;
   group.add(badge);
   return { group, beam: outer, badge };
+}
+
+// 2026-12（P2 谜团信标盲盒）：图标统一用「?」，配色是一支不属于任何已知图腾/宝箱色系的紫——
+// 暗示这玩意儿跟「图腾」不是一回事，别指望看图标猜到效果。走近就立刻触发，不是站着累计的那种，
+// 所以不需要像 buildTotem 那样做贴地范围圈，写法照搬 spawnChest 那套「直接摆一个小物件」。
+export const MYSTERY_COLOR = 0x9a5cff;
+export const MYSTERY_CSS = '#8a4fd8';
+
+export function buildMysteryBeacon(): { group: THREE.Group; orb: THREE.Mesh; beam: THREE.Mesh; badge: THREE.Sprite } {
+  const group = new THREE.Group();
+  const stoneD = new THREE.MeshLambertMaterial({ color: PALETTE.rockDark, flatShading: true });
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(1.0, 1.4, 1.0, 7), stoneD);
+  base.position.y = -0.1;
+  const baseOutline = new THREE.Mesh(base.geometry, ink);
+  baseOutline.scale.setScalar(1.06);
+  base.add(baseOutline);
+  group.add(base);
+
+  // 悬浮的「未知」晶体：故意用棱角分明的二十面体，比图腾那颗八面体更破碎、更不安分
+  const glow = new THREE.MeshBasicMaterial({ color: MYSTERY_COLOR });
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(0.9, 0), glow);
+  const orbOutline = new THREE.Mesh(orb.geometry, ink);
+  orbOutline.scale.setScalar(1.08);
+  orb.add(orbOutline);
+  orb.position.y = 2.6;
+  group.add(orb);
+
+  const mk = makeBeacon(MYSTERY_COLOR, MYSTERY_CSS, '?', 24);
+  group.add(mk.group);
+
+  return { group, orb, beam: mk.beam, badge: mk.badge };
 }
